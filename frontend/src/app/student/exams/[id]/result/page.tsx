@@ -6,7 +6,8 @@ import Link from 'next/link';
 import { api } from '@/lib/api';
 import { formatMathText } from '@/lib/formatMath';
 import GeometryFigure from '@/components/GeometryFigure';
-import { ExamAttemptResultResponse, AiTutorResponse } from '@/types';
+import GeometryDrawingCanvas from '@/components/GeometryDrawingCanvas';
+import { ExamAttemptResultResponse, AiTutorResponse, QuestionType } from '@/types';
 import {
   Award,
   CheckCircle2,
@@ -24,6 +25,7 @@ import {
   Lightbulb,
   GraduationCap,
   Bookmark,
+  Pencil,
 } from 'lucide-react';
 
 export default function ExamResultPage() {
@@ -203,6 +205,21 @@ export default function ExamResultPage() {
           </div>
         )}
 
+        {/* Pending Teacher Review Banner for Essay Questions */}
+        {result.grading_status === 'PENDING_REVIEW' && (
+          <div className="mb-6 rounded-2xl border border-amber-300 bg-amber-50 p-4 flex items-center gap-3 shadow-sm">
+            <Clock className="w-6 h-6 text-amber-600 shrink-0" />
+            <div>
+              <h4 className="font-bold text-sm text-amber-950">
+                Bài thi có câu Tự luận vẽ hình đang chờ giáo viên chấm điểm
+              </h4>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Phần trắc nghiệm đã được hệ thống chấm tự động. Điểm tổng cuối cùng sẽ được cập nhật ngay khi giáo viên chấm xong phần tự luận.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Quick Stats Grid */}
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
           <div className="rounded-2xl border border-slate-200/90 bg-white p-4 shadow-sm text-center">
@@ -372,34 +389,57 @@ export default function ExamResultPage() {
 
           <div className="space-y-5">
             {result.detailed_answers?.map((ans, idx) => {
+              const isEssay = ans.question_type === QuestionType.ESSAY_DRAWING;
+              const isPendingEssay = isEssay && ans.grading_status !== 'GRADED';
               const isCorrect = ans.is_correct;
+              const cardBorderClass = isPendingEssay
+                ? 'border-amber-200'
+                : isEssay
+                ? (ans.points_earned > 0 ? 'border-emerald-200' : 'border-rose-200')
+                : isCorrect
+                ? 'border-emerald-200'
+                : 'border-rose-200';
+              const indexBgClass = isPendingEssay
+                ? 'bg-amber-500'
+                : isEssay
+                ? (ans.points_earned > 0 ? 'bg-emerald-600' : 'bg-rose-600')
+                : isCorrect
+                ? 'bg-emerald-600'
+                : 'bg-rose-600';
 
               return (
                 <div
                   key={ans.question_id}
-                  className={`rounded-2xl border p-6 bg-white shadow-sm transition ${
-                    isCorrect
-                      ? 'border-emerald-200'
-                      : 'border-rose-200'
-                  }`}
+                  className={`rounded-2xl border p-6 bg-white shadow-sm transition ${cardBorderClass}`}
                 >
                   {/* Question Header */}
                   <div className="flex items-start justify-between gap-4 mb-4">
                     <div className="flex items-center gap-3">
                       <span
-                        className={`flex items-center justify-center w-7 h-7 rounded-full font-bold text-xs text-white ${
-                          isCorrect ? 'bg-emerald-600' : 'bg-rose-600'
-                        }`}
+                        className={`flex items-center justify-center w-7 h-7 rounded-full font-bold text-xs text-white ${indexBgClass}`}
                       >
                         {idx + 1}
                       </span>
                       <span className="text-sm font-bold text-slate-900">
                         Câu {idx + 1}
                       </span>
+                      {isEssay && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700 border border-indigo-200">
+                          <Pencil className="w-3 h-3" /> Tự luận vẽ hình
+                        </span>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2">
-                      {isCorrect ? (
+                      {isPendingEssay ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800 border border-amber-200">
+                          <Clock className="w-3.5 h-3.5 text-amber-600" /> Chờ giáo viên chấm ({ans.max_points}đ)
+                        </span>
+                      ) : isEssay ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 border border-emerald-200">
+                          <Check className="w-3.5 h-3.5 text-emerald-600" /> Điểm: {ans.points_earned} / {ans.max_points}đ
+                        </span>
+                      ) : isCorrect ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 border border-emerald-200">
                           <Check className="w-3.5 h-3.5 text-emerald-600" /> Đúng (+{ans.points_earned}đ)
                         </span>
@@ -416,60 +456,100 @@ export default function ExamResultPage() {
                     {formatMathText(ans.question_text)}
                   </div>
 
-                  {/* Geometry Figure */}
-                  {(ans.figure_data || ans.image_url) && (
-                    <div className="mb-5">
-                      <GeometryFigure
+                  {isEssay ? (
+                    <div className="space-y-4 mb-5">
+                      <GeometryDrawingCanvas
+                        readOnly
                         figureType={ans.figure_type}
                         figureData={ans.figure_data}
                         imageUrl={ans.image_url}
+                        value={ans.drawing_data || null}
                       />
-                    </div>
-                  )}
 
-                  {/* Options List with status */}
-                  <div className="space-y-2.5 mb-5">
-                    {ans.options?.map((opt) => {
-                      const isOptionCorrect = opt.is_correct;
-                      const isOptionUserSelected = ans.selected_option_key === opt.option_key;
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 p-4">
+                        <span className="block text-xs font-bold text-slate-500 mb-1.5 uppercase tracking-wide">
+                          Bài làm tự luận của bạn:
+                        </span>
+                        {ans.answer_text ? (
+                          <p className="text-sm text-slate-900 whitespace-pre-line leading-relaxed">
+                            {ans.answer_text}
+                          </p>
+                        ) : (
+                          <p className="text-sm text-slate-400 italic">
+                            (Chưa nhập lời giải văn bản)
+                          </p>
+                        )}
+                      </div>
 
-                      let itemStyle = 'bg-slate-50 border-slate-200 text-slate-800';
-                      let badge = null;
-
-                      if (isOptionCorrect) {
-                        itemStyle =
-                          'bg-emerald-50 border-emerald-300 text-emerald-950 font-bold';
-                        badge = (
-                          <span className="text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200">
-                            Đáp án đúng
+                      {ans.teacher_feedback && (
+                        <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                          <span className="block text-xs font-bold text-emerald-800 mb-1">
+                            👩‍🏫 Nhận xét của giáo viên:
                           </span>
-                        );
-                      } else if (isOptionUserSelected && !isOptionCorrect) {
-                        itemStyle =
-                          'bg-rose-50 border-rose-300 text-rose-950 font-bold';
-                        badge = (
-                          <span className="text-xs font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded border border-rose-200">
-                            Lựa chọn của bạn (Sai)
-                          </span>
-                        );
-                      }
-
-                      return (
-                        <div
-                          key={opt.option_key}
-                          className={`p-3.5 rounded-xl border text-sm flex items-center justify-between gap-3 ${itemStyle}`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <span className="font-bold text-xs w-6 h-6 rounded-lg bg-slate-200 flex items-center justify-center text-slate-700">
-                              {opt.option_key}
-                            </span>
-                            <span className="text-slate-900">{formatMathText(opt.content)}</span>
-                          </div>
-                          {badge}
+                          <p className="text-sm text-emerald-950 whitespace-pre-line leading-relaxed">
+                            {ans.teacher_feedback}
+                          </p>
                         </div>
-                      );
-                    })}
-                  </div>
+                      )}
+                    </div>
+                  ) : (
+                    <>
+                      {/* Geometry Figure */}
+                      {(ans.figure_data || ans.image_url) && (
+                        <div className="mb-5">
+                          <GeometryFigure
+                            figureType={ans.figure_type}
+                            figureData={ans.figure_data}
+                            imageUrl={ans.image_url}
+                          />
+                        </div>
+                      )}
+
+                      {/* Options List with status */}
+                      <div className="space-y-2.5 mb-5">
+                        {ans.options?.map((opt) => {
+                          const isOptionCorrect = opt.is_correct;
+                          const isOptionUserSelected = ans.selected_option_key === opt.option_key;
+
+                          let itemStyle = 'bg-slate-50 border-slate-200 text-slate-800';
+                          let badge = null;
+
+                          if (isOptionCorrect) {
+                            itemStyle =
+                              'bg-emerald-50 border-emerald-300 text-emerald-950 font-bold';
+                            badge = (
+                              <span className="text-xs font-bold text-emerald-800 bg-emerald-100 px-2 py-0.5 rounded border border-emerald-200">
+                                Đáp án đúng
+                              </span>
+                            );
+                          } else if (isOptionUserSelected && !isOptionCorrect) {
+                            itemStyle =
+                              'bg-rose-50 border-rose-300 text-rose-950 font-bold';
+                            badge = (
+                              <span className="text-xs font-bold text-rose-800 bg-rose-100 px-2 py-0.5 rounded border border-rose-200">
+                                Lựa chọn của bạn (Sai)
+                              </span>
+                            );
+                          }
+
+                          return (
+                            <div
+                              key={opt.option_key}
+                              className={`p-3.5 rounded-xl border text-sm flex items-center justify-between gap-3 ${itemStyle}`}
+                            >
+                              <div className="flex items-center gap-3">
+                                <span className="font-bold text-xs w-6 h-6 rounded-lg bg-slate-200 flex items-center justify-center text-slate-700">
+                                  {opt.option_key}
+                                </span>
+                                <span className="text-slate-900">{formatMathText(opt.content)}</span>
+                              </div>
+                              {badge}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </>
+                  )}
 
                   {/* Explanation Box */}
                   {ans.explanation && (

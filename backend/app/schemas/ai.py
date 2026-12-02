@@ -1,7 +1,7 @@
 from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
-from app.models.question import QuestionDifficulty, QuestionStatus
+from app.models.question import QuestionDifficulty, QuestionStatus, QuestionType
 
 
 class DifficultyDistribution(BaseModel):
@@ -31,7 +31,7 @@ class AiQuestionGenerateRequest(BaseModel):
     )
     question_mode: str = Field(
         "MIXED",
-        description="Chế độ sinh câu hỏi: 'MIXED' (Tổng hợp) hoặc 'GEOMETRY_WITH_FIGURE' (Hình học có hình vẽ)",
+        description="Chế độ sinh câu hỏi: 'MIXED', 'GEOMETRY_WITH_FIGURE', hoặc 'ESSAY_DRAWING'",
     )
     geometry_topic: Optional[str] = Field(
         None,
@@ -62,7 +62,8 @@ class AiGeneratedOption(BaseModel):
 
 class AiGeneratedQuestionItem(BaseModel):
     question_text: str = Field(..., description="Nội dung câu hỏi")
-    options: List[AiGeneratedOption] = Field(..., description="Danh sách 4 phương án")
+    question_type: QuestionType = Field(QuestionType.MULTIPLE_CHOICE_SINGLE, description="Loại câu hỏi")
+    options: List[AiGeneratedOption] = Field(default_factory=list, description="Danh sách 4 phương án (rỗng nếu là Tự luận vẽ hình)")
     difficulty: QuestionDifficulty = Field(QuestionDifficulty.MEDIUM, description="Độ khó câu hỏi")
     topic: Optional[str] = None
     learning_objective: Optional[str] = None

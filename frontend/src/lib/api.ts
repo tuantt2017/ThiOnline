@@ -524,10 +524,47 @@ export const api = {
     });
   },
 
-  autosaveAnswer: async (attemptId: number, questionId: number, selectedOptionKey: string | null): Promise<AttemptAnswerResponse> => {
+  autosaveAnswer: async (
+    attemptId: number,
+    questionId: number,
+    selectedOptionKey: string | null,
+    essayPayload?: { answer_text?: string; drawing_data?: any }
+  ): Promise<AttemptAnswerResponse> => {
+    const body: Record<string, any> = {
+      question_id: questionId,
+      selected_option_key: selectedOptionKey,
+    };
+    if (essayPayload) {
+      if (essayPayload.answer_text !== undefined) {
+        body.answer_text = essayPayload.answer_text;
+      }
+      if (essayPayload.drawing_data !== undefined) {
+        body.drawing_data = essayPayload.drawing_data;
+      }
+    }
     return request<AttemptAnswerResponse>(`/api/v1/exams/attempts/${attemptId}/answers`, {
       method: 'POST',
-      body: JSON.stringify({ question_id: questionId, selected_option_key: selectedOptionKey }),
+      body: JSON.stringify(body),
+    });
+  },
+
+  gradeEssayAttempt: async (
+    attemptId: number,
+    grades: { question_id: number; points_earned: number; teacher_feedback?: string }[]
+  ): Promise<ExamAttemptResultResponse> => {
+    return request<ExamAttemptResultResponse>(`/api/v1/exams/attempts/${attemptId}/grade-essay`, {
+      method: 'POST',
+      body: JSON.stringify({ grades }),
+    });
+  },
+
+  aiSuggestEssayGrades: async (
+    attemptId: number,
+    questionId?: number
+  ): Promise<import('@/types').AiEssayGradeResponse> => {
+    return request<import('@/types').AiEssayGradeResponse>(`/api/v1/exams/attempts/${attemptId}/ai-grade-essay`, {
+      method: 'POST',
+      body: JSON.stringify({ question_id: questionId ?? null }),
     });
   },
 

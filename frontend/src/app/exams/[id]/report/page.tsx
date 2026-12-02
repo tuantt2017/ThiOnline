@@ -5,7 +5,14 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
-import { ExamReportResponse, StudentAttemptReport, AttemptStatus } from '@/types';
+import GeometryFigure from '@/components/GeometryFigure';
+import GeometryDrawingCanvas from '@/components/GeometryDrawingCanvas';
+import {
+  ExamReportResponse,
+  StudentAttemptReport,
+  AttemptStatus,
+  QuestionType,
+} from '@/types';
 import {
   ArrowLeft,
   RefreshCw,
@@ -24,6 +31,8 @@ import {
   GraduationCap,
   Sparkles,
   BarChart3,
+  Save,
+  Pencil,
 } from 'lucide-react';
 
 export default function ExamReportPage({ params }: { params: Promise<{ id: string }> }) {
@@ -44,6 +53,90 @@ export default function ExamReportPage({ params }: { params: Promise<{ id: strin
 
   // Selected attempt detail modal
   const [selectedAttempt, setSelectedAttempt] = useState<StudentAttemptReport | null>(null);
+  const [essayGradeInputs, setEssayGradeInputs] = useState<
+    Record<number, { points_earned: string; teacher_feedback: string }>
+  >({});
+  const [isGradingSaving, setIsGradingSaving] = useState(false);
+  const [isAiGradingLoading, setIsAiGradingLoading] = useState(false);
+
+  const openAttemptModal = (att: StudentAttemptReport) => {
+    const initialGrades: Record<number, { points_earned: string; teacher_feedback: string }> = {};
+    att.detailed_answers?.forEach((item) => {
+      if (item.question_type === QuestionType.ESSAY_DRAWING) {
+        initialGrades[item.question_id] = {
+          points_earned: String(item.points_earned ?? 0),
+          teacher_feedback: item.teacher_feedback || '',
+        };
+      }
+    });
+    setEssayGradeInputs(initialGrades);
+    setSelectedAttempt(att);
+  };
+
+  const handleAiSuggestEssay = async () => {
+    if (!selectedAttempt) return;
+    setIsAiGradingLoading(true);
+    try {
+      const res = await api.aiSuggestEssayGrades(selectedAttempt.attempt_id);
+      setEssayGradeInputs((prev) => {
+        const next = { ...prev };
+        res.suggestions.forEach((s) => {
+          next[s.question_id] = {
+            points_earned: String(s.suggested_points),
+            teacher_feedback: s.suggested_feedback,
+          };
+        });
+        return next;
+      });
+    } catch (err: any) {
+      alert(`Lỗi khi gọi AI gợi ý chấm: ${err.message || 'Thử lại sau'}`);
+    } finally {
+      setIsAiGradingLoading(false);
+    }
+  };
+
+  const handleSaveEssayGrades = async () => {
+    if (!selectedAttempt) return;
+    const essayItems = (selectedAttempt.detailed_answers || []).filter(
+      (item) => item.question_type === QuestionType.ESSAY_DRAWING
+    );
+    if (essayItems.length === 0) return;
+
+    const grades = essayItems.map((item) => {
+      const raw = essayGradeInputs[item.question_id];
+      const maxPts = item.max_points ?? 1;
+      const parsedScore = Math.max(0, Math.min(maxPts, Number(raw?.points_earned ?? 0) || 0));
+      return {
+        question_id: item.question_id,
+        points_earned: parsedScore,
+        teacher_feedback: raw?.teacher_feedback || '',
+      };
+    });
+
+    setIsGradingSaving(true);
+    try {
+      const updatedResult = await api.gradeEssayAttempt(selectedAttempt.attempt_id, grades);
+      setSelectedAttempt((prev) =>
+        prev
+          ? {
+              ...prev,
+              score: updatedResult.score,
+              percentage: updatedResult.percentage,
+              is_passed: updatedResult.is_passed,
+              correct_count: updatedResult.correct_count,
+              grading_status: updatedResult.grading_status,
+              detailed_answers: updatedResult.detailed_answers,
+            }
+          : null
+      );
+      await loadReport();
+      alert('Đã lưu điểm tự luận & cập nhật bảng điểm thành công!');
+    } catch (err: any) {
+      alert(`Lỗi khi lưu điểm tự luận: ${err.message || 'Thử lại sau'}`);
+    } finally {
+      setIsGradingSaving(false);
+    }
+  };
 
   const loadReport = useCallback(async () => {
     if (!examId || isNaN(examId)) return;
@@ -340,7 +433,11 @@ export default function ExamReportPage({ params }: { params: Promise<{ id: strin
                             <span className="font-extrabold text-slate-900 text-sm">
                               {att.score} <span className="text-slate-400 font-normal text-xs">/ {report.total_points}</span>
                             </span>
-                            {att.is_passed ? (
+                            {att.grading_status === 'PENDING_REVIEW' ? (
+                              <span className="px-2 py-0.5 rounded font-extrabold text-[10px] bg-amber-100 text-amber-800 border border-amber-200">
+                                Chờ chấm tự luận
+                              </span>
+                            ) : att.is_passed ? (
                               <span className="px-2 py-0.5 rounded font-extrabold text-[10px] bg-emerald-100 text-emerald-800 border border-emerald-200">
                                 ĐẠT ({att.percentage}%)
                               </span>
@@ -370,10 +467,11 @@ export default function ExamReportPage({ params }: { params: Promise<{ id: strin
                       <td className="px-6 py-4 text-right">
                         {att.status !== AttemptStatus.IN_PROGRESS ? (
                           <button
-                            onClick={() => setSelectedAttempt(att)}
+                            onClick={() => openAttemptModal(att)}
                             className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-50 text-blue-700 rounded-lg font-bold hover:bg-blue-100 border border-blue-200 transition"
                           >
-                            <Eye className="w-3.5 h-3.5" /> Chi tiết bài làm
+                            <Eye className="w-3.5 h-3.5" />
+                            {att.grading_status === 'PENDING_REVIEW' ? 'Chấm tự luận' : 'Chi tiết bài làm'}
                           </button>
                         ) : (
                           <span className="text-slate-400 font-medium text-xs">Chưa có kết quả</span>
@@ -496,25 +594,51 @@ export default function ExamReportPage({ params }: { params: Promise<{ id: strin
             </div>
 
             {/* Modal Metrics Summary */}
-            <div className="grid grid-cols-3 gap-4 px-6 py-3 bg-blue-50/50 border-b border-blue-100 text-xs">
-              <div>
-                <span className="text-slate-500 block">Điểm số đạt được:</span>
-                <span className="text-base font-extrabold text-blue-700">
-                  {selectedAttempt.score} / {report.total_points} điểm
-                </span>
+            <div className="flex flex-wrap items-center justify-between gap-4 px-6 py-3 bg-blue-50/50 border-b border-blue-100 text-xs">
+              <div className="grid grid-cols-3 gap-6 flex-1 min-w-[260px]">
+                <div>
+                  <span className="text-slate-500 block">Điểm số đạt được:</span>
+                  <span className="text-base font-extrabold text-blue-700">
+                    {selectedAttempt.score} / {report.total_points} điểm
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Số câu trả lời đúng:</span>
+                  <span className="text-base font-extrabold text-emerald-700">
+                    {selectedAttempt.correct_count} / {selectedAttempt.total_count} câu ({selectedAttempt.percentage}%)
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-500 block">Trạng thái chấm:</span>
+                  <span
+                    className={`text-sm font-bold ${
+                      selectedAttempt.grading_status === 'PENDING_REVIEW'
+                        ? 'text-amber-700'
+                        : 'text-slate-800'
+                    }`}
+                  >
+                    {selectedAttempt.grading_status === 'PENDING_REVIEW'
+                      ? '⏳ Chờ chấm tự luận'
+                      : selectedAttempt.status === AttemptStatus.SUBMITTED
+                      ? 'Tự nộp bài (Đã chấm)'
+                      : 'Hết giờ tự động nộp'}
+                  </span>
+                </div>
               </div>
-              <div>
-                <span className="text-slate-500 block">Số câu trả lời đúng:</span>
-                <span className="text-base font-extrabold text-emerald-700">
-                  {selectedAttempt.correct_count} / {selectedAttempt.total_count} câu ({selectedAttempt.percentage}%)
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-500 block">Trạng thái:</span>
-                <span className="text-base font-bold text-slate-800">
-                  {selectedAttempt.status === AttemptStatus.SUBMITTED ? 'Tự nộp bài' : 'Hết giờ tự động nộp'}
-                </span>
-              </div>
+
+              {selectedAttempt.detailed_answers?.some(
+                (it) => it.question_type === QuestionType.ESSAY_DRAWING
+              ) && (
+                <button
+                  type="button"
+                  onClick={handleAiSuggestEssay}
+                  disabled={isAiGradingLoading}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 text-white font-bold text-xs hover:bg-indigo-700 disabled:opacity-60 shadow-sm transition"
+                >
+                  <Sparkles className={`w-3.5 h-3.5 ${isAiGradingLoading ? 'animate-spin' : ''}`} />
+                  {isAiGradingLoading ? 'AI đang đọc hình...' : '✨ AI Gợi ý chấm (Vision)'}
+                </button>
+              )}
             </div>
 
             {/* Modal Detailed Question Breakdown */}
@@ -524,19 +648,46 @@ export default function ExamReportPage({ params }: { params: Promise<{ id: strin
                   Không có chi tiết đáp án của lượt thi này.
                 </div>
               ) : (
-                selectedAttempt.detailed_answers.map((item, qIdx) => (
+                selectedAttempt.detailed_answers.map((item, qIdx) => {
+                  const isEssay = item.question_type === QuestionType.ESSAY_DRAWING;
+                  const isPending = isEssay && item.grading_status !== 'GRADED';
+                  const gradeDraft = essayGradeInputs[item.question_id] || {
+                    points_earned: String(item.points_earned ?? 0),
+                    teacher_feedback: item.teacher_feedback || '',
+                  };
+
+                  return (
                   <div
                     key={item.question_id || qIdx}
                     className={`p-5 rounded-2xl border bg-white shadow-sm transition ${
-                      item.is_correct ? 'border-emerald-200' : 'border-rose-200'
+                      isPending
+                        ? 'border-amber-200'
+                        : isEssay
+                        ? 'border-indigo-200'
+                        : item.is_correct
+                        ? 'border-emerald-200'
+                        : 'border-rose-200'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-3 mb-3">
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
                           Câu {qIdx + 1}
                         </span>
-                        {item.is_correct ? (
+                        {isEssay && (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded border border-indigo-200">
+                            <Pencil className="w-3 h-3" /> Tự luận vẽ hình (Tối đa {item.max_points}đ)
+                          </span>
+                        )}
+                        {isPending ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded border border-amber-200">
+                            <Clock className="w-3.5 h-3.5 text-amber-600" /> Chờ chấm điểm
+                          </span>
+                        ) : isEssay ? (
+                          <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
+                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Đã chấm ({item.points_earned}/{item.max_points}đ)
+                          </span>
+                        ) : item.is_correct ? (
                           <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded border border-emerald-200">
                             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Đúng (+{item.points_earned}đ)
                           </span>
@@ -552,60 +703,158 @@ export default function ExamReportPage({ params }: { params: Promise<{ id: strin
                       {item.question_text}
                     </p>
 
-                    {/* Options list */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
-                      {item.options?.map((opt) => {
-                        const isStudentChoice = item.selected_option_key === opt.option_key;
-                        const isCorrectOpt = opt.is_correct || item.correct_option_key === opt.option_key;
+                    {isEssay ? (
+                      <div className="space-y-4 mb-3">
+                        <GeometryDrawingCanvas
+                          readOnly
+                          figureType={item.figure_type}
+                          figureData={item.figure_data}
+                          imageUrl={item.image_url}
+                          value={item.drawing_data || null}
+                        />
 
-                        let styleClasses = 'bg-slate-50 border-slate-200 text-slate-700';
-                        if (isCorrectOpt) {
-                          styleClasses = 'bg-emerald-50 border-emerald-300 text-emerald-900 font-bold';
-                        } else if (isStudentChoice && !isCorrectOpt) {
-                          styleClasses = 'bg-rose-50 border-rose-300 text-rose-900 font-bold';
-                        }
+                        <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                          <span className="font-bold text-slate-600 block mb-1">
+                            Bài giải tự luận của học sinh:
+                          </span>
+                          {item.answer_text ? (
+                            <p className="text-slate-900 whitespace-pre-line leading-relaxed text-sm">
+                              {item.answer_text}
+                            </p>
+                          ) : (
+                            <p className="text-slate-400 italic">(Học sinh chưa viết lời giải)</p>
+                          )}
+                        </div>
 
-                        return (
-                          <div
-                            key={opt.option_key}
-                            className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${styleClasses}`}
-                          >
-                            <div className="flex items-center gap-2">
-                              <span className="font-extrabold px-2 py-0.5 rounded bg-white/80 border border-slate-200">
-                                {opt.option_key}
-                              </span>
-                              <span>{opt.content}</span>
-                            </div>
-
-                            {isCorrectOpt && (
-                              <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
-                                Đáp án đúng
-                              </span>
-                            )}
-                            {isStudentChoice && !isCorrectOpt && (
-                              <span className="text-[10px] font-extrabold text-rose-700 bg-rose-100 px-2 py-0.5 rounded">
-                                Học sinh chọn
-                              </span>
-                            )}
+                        <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-3.5 rounded-xl bg-indigo-50/60 border border-indigo-200">
+                          <div>
+                            <label className="block text-[11px] font-bold text-indigo-900 mb-1">
+                              Điểm chấm (0 - {item.max_points}đ)
+                            </label>
+                            <input
+                              type="number"
+                              min={0}
+                              max={item.max_points}
+                              step={0.25}
+                              value={gradeDraft.points_earned}
+                              onChange={(e) =>
+                                setEssayGradeInputs((prev) => ({
+                                  ...prev,
+                                  [item.question_id]: {
+                                    ...gradeDraft,
+                                    points_earned: e.target.value,
+                                  },
+                                }))
+                              }
+                              className="w-full rounded-lg border border-indigo-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            />
                           </div>
-                        );
-                      })}
-                    </div>
+                          <div className="sm:col-span-3">
+                            <label className="block text-[11px] font-bold text-indigo-900 mb-1">
+                              Nhận xét của giáo viên
+                            </label>
+                            <textarea
+                              rows={2}
+                              value={gradeDraft.teacher_feedback}
+                              onChange={(e) =>
+                                setEssayGradeInputs((prev) => ({
+                                  ...prev,
+                                  [item.question_id]: {
+                                    ...gradeDraft,
+                                    teacher_feedback: e.target.value,
+                                  },
+                                }))
+                              }
+                              placeholder="Nhập nhận xét về hình vẽ và lời giải..."
+                              className="w-full rounded-lg border border-indigo-300 bg-white px-3 py-2 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none"
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    ) : (
+                      <>
+                        {(item.figure_data || item.image_url) && (
+                          <div className="mb-4">
+                            <GeometryFigure
+                              figureType={item.figure_type}
+                              figureData={item.figure_data}
+                              imageUrl={item.image_url}
+                            />
+                          </div>
+                        )}
+
+                        {/* Options list */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+                          {item.options?.map((opt) => {
+                            const isStudentChoice = item.selected_option_key === opt.option_key;
+                            const isCorrectOpt = opt.is_correct || item.correct_option_key === opt.option_key;
+
+                            let styleClasses = 'bg-slate-50 border-slate-200 text-slate-700';
+                            if (isCorrectOpt) {
+                              styleClasses = 'bg-emerald-50 border-emerald-300 text-emerald-900 font-bold';
+                            } else if (isStudentChoice && !isCorrectOpt) {
+                              styleClasses = 'bg-rose-50 border-rose-300 text-rose-900 font-bold';
+                            }
+
+                            return (
+                              <div
+                                key={opt.option_key}
+                                className={`p-3 rounded-xl border text-xs flex items-center justify-between gap-2 ${styleClasses}`}
+                              >
+                                <div className="flex items-center gap-2">
+                                  <span className="font-extrabold px-2 py-0.5 rounded bg-white/80 border border-slate-200">
+                                    {opt.option_key}
+                                  </span>
+                                  <span>{opt.content}</span>
+                                </div>
+
+                                {isCorrectOpt && (
+                                  <span className="text-[10px] font-extrabold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">
+                                    Đáp án đúng
+                                  </span>
+                                )}
+                                {isStudentChoice && !isCorrectOpt && (
+                                  <span className="text-[10px] font-extrabold text-rose-700 bg-rose-100 px-2 py-0.5 rounded">
+                                    Học sinh chọn
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </>
+                    )}
 
                     {/* Explanation */}
                     {item.explanation && (
                       <div className="p-3 bg-amber-50/60 border border-amber-200 rounded-xl text-xs text-amber-900 font-medium">
-                        <span className="font-bold block mb-0.5 text-amber-950">Giải thích:</span>
+                        <span className="font-bold block mb-0.5 text-amber-950">Đáp án / Hướng dẫn chấm:</span>
                         {item.explanation}
                       </div>
                     )}
                   </div>
-                ))
+                  );
+                })
               )}
             </div>
 
             {/* Modal Footer */}
-            <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 flex justify-end">
+            <div className="px-6 py-3 border-t border-slate-200 bg-slate-50 flex items-center justify-between gap-3">
+              <div>
+                {selectedAttempt.detailed_answers?.some(
+                  (it) => it.question_type === QuestionType.ESSAY_DRAWING
+                ) && (
+                  <button
+                    type="button"
+                    onClick={handleSaveEssayGrades}
+                    disabled={isGradingSaving}
+                    className="inline-flex items-center gap-1.5 px-5 py-2 bg-emerald-600 text-white rounded-xl font-bold text-xs hover:bg-emerald-700 disabled:opacity-60 transition shadow-sm"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    {isGradingSaving ? 'Đang lưu điểm...' : '💾 Lưu điểm & Nhận xét'}
+                  </button>
+                )}
+              </div>
               <button
                 onClick={() => setSelectedAttempt(null)}
                 className="px-5 py-2 bg-slate-700 text-white rounded-xl font-bold text-xs hover:bg-slate-800 transition"

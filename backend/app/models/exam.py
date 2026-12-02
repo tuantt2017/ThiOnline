@@ -186,6 +186,7 @@ class ExamAttempt(Base):
     percentage = Column(Float, nullable=True)
     correct_count = Column(Integer, default=0, nullable=False)
     total_count = Column(Integer, default=0, nullable=False)
+    grading_status = Column(String(30), default="AUTO_GRADED", nullable=False)  # AUTO_GRADED | PENDING_REVIEW | GRADED
 
     # Relationships
     exam = relationship("Exam", back_populates="attempts")
@@ -217,6 +218,10 @@ class AttemptAnswer(Base):
         index=True,
     )
     selected_option_key = Column(String(10), nullable=True)
+    answer_text = Column(Text, nullable=True)
+    drawing_data = Column(Text, nullable=True)
+    teacher_feedback = Column(Text, nullable=True)
+    grading_status = Column(String(30), default="AUTO_GRADED", nullable=False)
     is_correct = Column(Boolean, default=False, nullable=False)
     points_earned = Column(Float, default=0.0, nullable=False)
     updated_at = Column(

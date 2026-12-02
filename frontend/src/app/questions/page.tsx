@@ -8,6 +8,7 @@ import { formatMathText } from '@/lib/formatMath';
 import GeometryFigure from '@/components/GeometryFigure';
 import {
   Question,
+  QuestionType,
   QuestionDifficulty,
   QuestionStatus,
   QuestionSource,
@@ -104,6 +105,7 @@ export default function QuestionsPage() {
   const [showAiModal, setShowAiModal] = useState(false);
 
   // Form State
+  const [formQuestionType, setFormQuestionType] = useState<QuestionType>(QuestionType.MULTIPLE_CHOICE_SINGLE);
   const [formContent, setFormContent] = useState('');
   const [formSubject, setFormSubject] = useState('Toán');
   const [formGrade, setFormGrade] = useState(4);
@@ -317,6 +319,7 @@ export default function QuestionsPage() {
   const openCreateModal = (q?: Question) => {
     if (q) {
       setEditingQuestion(q);
+      setFormQuestionType(q.question_type || QuestionType.MULTIPLE_CHOICE_SINGLE);
       setFormContent(q.content);
       setFormSubject(q.subject);
       setFormGrade(q.grade);
@@ -341,16 +344,24 @@ export default function QuestionsPage() {
         setFormFigureShape('');
       }
       setFormOptions(
-        q.options.map((opt, i) => ({
-          option_key: opt.option_key,
-          content: opt.content,
-          is_correct: opt.is_correct,
-          explanation: opt.explanation || '',
-          order_index: i,
-        }))
+        q.options && q.options.length > 0
+          ? q.options.map((opt, i) => ({
+              option_key: opt.option_key,
+              content: opt.content,
+              is_correct: opt.is_correct,
+              explanation: opt.explanation || '',
+              order_index: i,
+            }))
+          : [
+              { option_key: 'A', content: '', is_correct: true, explanation: '', order_index: 0 },
+              { option_key: 'B', content: '', is_correct: false, explanation: '', order_index: 1 },
+              { option_key: 'C', content: '', is_correct: false, explanation: '', order_index: 2 },
+              { option_key: 'D', content: '', is_correct: false, explanation: '', order_index: 3 },
+            ]
       );
     } else {
       setEditingQuestion(null);
+      setFormQuestionType(QuestionType.MULTIPLE_CHOICE_SINGLE);
       setFormContent('');
       setFormSubject('Toán');
       setFormGrade(4);
@@ -386,16 +397,19 @@ export default function QuestionsPage() {
       return;
     }
 
-    const emptyOptions = formOptions.some((opt) => !opt.content.trim());
-    if (emptyOptions) {
-      setFormError('Vui lòng nhập đầy đủ nội dung cho cả 4 phương án A, B, C, D.');
-      return;
-    }
+    const isEssay = formQuestionType === QuestionType.ESSAY_DRAWING;
+    if (!isEssay) {
+      const emptyOptions = formOptions.some((opt) => !opt.content.trim());
+      if (emptyOptions) {
+        setFormError('Vui lòng nhập đầy đủ nội dung cho cả 4 phương án A, B, C, D.');
+        return;
+      }
 
-    const correctCount = formOptions.filter((opt) => opt.is_correct).length;
-    if (correctCount !== 1) {
-      setFormError('Vui lòng chọn chính xác 1 phương án đúng.');
-      return;
+      const correctCount = formOptions.filter((opt) => opt.is_correct).length;
+      if (correctCount !== 1) {
+        setFormError('Vui lòng chọn chính xác 1 phương án đúng.');
+        return;
+      }
     }
 
     setSubmitting(true);
@@ -403,6 +417,7 @@ export default function QuestionsPage() {
       const builtFigure = buildFormFigureSpec();
       const payload: QuestionCreateInput = {
         content: formContent.trim(),
+        question_type: formQuestionType,
         subject: formSubject,
         grade: formGrade,
         difficulty: formDifficulty,
@@ -412,13 +427,15 @@ export default function QuestionsPage() {
         explanation: formExplanation.trim() || undefined,
         figure_type: builtFigure ? 'GEOMETRY_SPEC' : null,
         figure_data: builtFigure,
-        options: formOptions.map((opt, i) => ({
-          option_key: opt.option_key,
-          content: opt.content.trim(),
-          is_correct: opt.is_correct,
-          explanation: opt.explanation?.trim() || undefined,
-          order_index: i,
-        })),
+        options: isEssay
+          ? []
+          : formOptions.map((opt, i) => ({
+              option_key: opt.option_key,
+              content: opt.content.trim(),
+              is_correct: opt.is_correct,
+              explanation: opt.explanation?.trim() || undefined,
+              order_index: i,
+            })),
       };
 
       if (editingQuestion) {
@@ -890,33 +907,39 @@ export default function QuestionsPage() {
                       </div>
                     )}
 
-                    {/* 4 Options Grid */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
-                      {q.options.map((opt) => (
-                        <div
-                          key={opt.option_key}
-                          className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs leading-snug transition-colors ${
-                            opt.is_correct
-                              ? 'border-emerald-500/50 bg-emerald-50/50 text-emerald-950 font-medium ring-1 ring-emerald-500/20'
-                              : 'border-slate-200 bg-slate-50/50 text-slate-700'
-                          }`}
-                        >
-                          <span
-                            className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold ${
+                    {/* 4 Options Grid or Essay Drawing Badge */}
+                    {q.question_type === QuestionType.ESSAY_DRAWING ? (
+                      <div className="mb-4 rounded-xl bg-rose-50/70 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-800">
+                        ✍️ Câu Tự luận Vẽ hình — Học sinh vẽ thêm hình & trình bày lời giải
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
+                        {q.options.map((opt) => (
+                          <div
+                            key={opt.option_key}
+                            className={`flex items-start gap-2.5 p-2.5 rounded-xl border text-xs leading-snug transition-colors ${
                               opt.is_correct
-                                ? 'bg-emerald-600 text-white shadow-sm'
-                                : 'bg-slate-200 text-slate-700'
+                                ? 'border-emerald-500/50 bg-emerald-50/50 text-emerald-950 font-medium ring-1 ring-emerald-500/20'
+                                : 'border-slate-200 bg-slate-50/50 text-slate-700'
                             }`}
                           >
-                            {opt.option_key}
-                          </span>
-                          <span className="flex-1 mt-0.5">{formatMathText(opt.content)}</span>
-                          {opt.is_correct && (
-                            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                          )}
-                        </div>
-                      ))}
-                    </div>
+                            <span
+                              className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-lg text-[10px] font-bold ${
+                                opt.is_correct
+                                  ? 'bg-emerald-600 text-white shadow-sm'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {opt.option_key}
+                            </span>
+                            <span className="flex-1 mt-0.5">{formatMathText(opt.content)}</span>
+                            {opt.is_correct && (
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Explanation */}
                     {q.explanation && (
@@ -1029,6 +1052,35 @@ export default function QuestionsPage() {
             )}
 
             <form onSubmit={handleSubmitForm} className="space-y-4">
+              {/* Question Type Selector */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setFormQuestionType(QuestionType.MULTIPLE_CHOICE_SINGLE)}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition ${
+                    formQuestionType === QuestionType.MULTIPLE_CHOICE_SINGLE
+                      ? 'bg-slate-900 text-white border-slate-900'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  ☑️ Trắc nghiệm (4 phương án)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFormQuestionType(QuestionType.ESSAY_DRAWING);
+                    setFormFigureShaded(false);
+                  }}
+                  className={`py-2 px-3 rounded-xl border text-xs font-bold transition ${
+                    formQuestionType === QuestionType.ESSAY_DRAWING
+                      ? 'bg-rose-600 text-white border-rose-600'
+                      : 'bg-rose-50/50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                  }`}
+                >
+                  ✍️ Tự luận Vẽ hình & Giải bài
+                </button>
+              </div>
+
               {/* Meta row: Subject, Grade, Difficulty, Status */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
@@ -1229,54 +1281,56 @@ export default function QuestionsPage() {
                 </div>
               )}
 
-              {/* 4 Options */}
-              <div>
-                <label className="block text-xs font-medium text-slate-500 mb-2">
-                  4 Phương án lựa chọn (chọn nút tròn để đánh dấu đáp án đúng) *
-                </label>
-                <div className="space-y-2">
-                  {formOptions.map((opt, idx) => (
-                    <div
-                      key={opt.option_key}
-                      className={`flex items-center gap-3 p-2 rounded-xl border transition-colors ${
-                        opt.is_correct
-                          ? 'border-emerald-500 bg-emerald-50/40'
-                          : 'border-slate-200 bg-slate-50/50'
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="correct_option"
-                        checked={opt.is_correct}
-                        onChange={() => {
-                          setFormOptions((prev) =>
-                            prev.map((o, i) => ({
-                              ...o,
-                              is_correct: i === idx,
-                            }))
-                          );
-                        }}
-                        className="w-4 h-4 text-emerald-600 focus:ring-emerald-500 cursor-pointer ml-1"
-                      />
-                      <span className="font-bold text-xs text-slate-600 w-4">
-                        {opt.option_key}.
-                      </span>
-                      <input
-                        type="text"
-                        value={opt.content}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setFormOptions((prev) =>
-                            prev.map((o, i) => (i === idx ? { ...o, content: val } : o))
-                          );
-                        }}
-                        placeholder={`Nội dung phương án ${opt.option_key}...`}
-                        className="flex-1 text-xs rounded-lg border-0 bg-transparent focus:outline-none focus:ring-0 text-slate-900"
-                      />
-                    </div>
-                  ))}
+              {/* 4 Options (Hidden for ESSAY_DRAWING) */}
+              {formQuestionType !== QuestionType.ESSAY_DRAWING && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 mb-2">
+                    4 Phương án lựa chọn (chọn nút tròn để đánh dấu đáp án đúng) *
+                  </label>
+                  <div className="space-y-2">
+                    {formOptions.map((opt, idx) => (
+                      <div
+                        key={opt.option_key}
+                        className={`flex items-center gap-3 p-2 rounded-xl border transition-colors ${
+                          opt.is_correct
+                            ? 'border-emerald-500 bg-emerald-50/40'
+                            : 'border-slate-200 bg-slate-50/50'
+                        }`}
+                      >
+                        <input
+                          type="radio"
+                          name="correct_option"
+                          checked={opt.is_correct}
+                          onChange={() => {
+                            setFormOptions((prev) =>
+                              prev.map((o, i) => ({
+                                ...o,
+                                is_correct: i === idx,
+                              }))
+                            );
+                          }}
+                          className="w-4 h-4 text-emerald-600 focus:ring-emerald-500 cursor-pointer ml-1"
+                        />
+                        <span className="font-bold text-xs text-slate-600 w-4">
+                          {opt.option_key}.
+                        </span>
+                        <input
+                          type="text"
+                          value={opt.content}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFormOptions((prev) =>
+                              prev.map((o, i) => (i === idx ? { ...o, content: val } : o))
+                            );
+                          }}
+                          placeholder={`Nội dung phương án ${opt.option_key}...`}
+                          className="flex-1 text-xs rounded-lg border-0 bg-transparent focus:outline-none focus:ring-0 text-slate-900"
+                        />
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Explanation */}
               <div>

@@ -12,8 +12,11 @@ from app.api.deps import (
 from app.models.exam import ExamStatus
 from app.models.user import User
 from app.schemas.exam import (
+    AiEssayGradeRequest,
+    AiEssayGradeResponse,
     AnswerSubmitInput,
     AttemptAnswerResponse,
+    EssayGradeRequest,
     ExamAttemptResultResponse,
     ExamCreateInput,
     ExamListResponse,
@@ -246,5 +249,37 @@ def get_ai_tutor_feedback(
         db=db,
         attempt_id=attempt_id,
         user=current_user,
+    )
+
+
+@router.post("/attempts/{attempt_id}/grade-essay", response_model=ExamAttemptResultResponse)
+def grade_essay_attempt(
+    attempt_id: int,
+    grade_in: EssayGradeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_teacher_or_admin),
+) -> Any:
+    """Grade essay drawing questions for a submitted exam attempt (Teacher/Admin only)."""
+    return exam_service.grade_essay_answers(
+        db=db,
+        attempt_id=attempt_id,
+        grade_in=grade_in,
+        teacher=current_user,
+    )
+
+
+@router.post("/attempts/{attempt_id}/ai-grade-essay", response_model=AiEssayGradeResponse)
+def ai_suggest_essay_attempt_grades(
+    attempt_id: int,
+    req: AiEssayGradeRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_teacher_or_admin),
+) -> Any:
+    """Suggest scores & feedback for student essay drawings using AI Vision + rubric (Teacher/Admin only)."""
+    return exam_service.ai_suggest_essay_grades(
+        db=db,
+        attempt_id=attempt_id,
+        req=req,
+        teacher=current_user,
     )
 

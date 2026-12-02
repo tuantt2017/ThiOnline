@@ -18,6 +18,7 @@ from app.models.base import Base
 
 class QuestionType(str, enum.Enum):
     MULTIPLE_CHOICE_SINGLE = "MULTIPLE_CHOICE_SINGLE"
+    ESSAY_DRAWING = "ESSAY_DRAWING"
 
 
 class QuestionDifficulty(str, enum.Enum):

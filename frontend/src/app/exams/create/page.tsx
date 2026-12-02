@@ -576,6 +576,11 @@ export default function CreateExamPage() {
                           </div>
                         )}
                         <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-2 flex-wrap">
+                          {q.question_type === 'ESSAY_DRAWING' && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                              ✍️ Tự luận vẽ hình
+                            </span>
+                          )}
                           <span>Độ khó: {q.difficulty === 'EASY' ? 'Dễ' : q.difficulty === 'HARD' ? 'Khó' : 'TB'}</span>
                           {q.chapter && <span>• {q.chapter}</span>}
                           {isUnused ? (

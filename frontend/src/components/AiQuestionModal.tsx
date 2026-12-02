@@ -71,7 +71,7 @@ export default function AiQuestionModal({
   const [hardRatio, setHardRatio] = useState(20);
   const [useWebContext, setUseWebContext] = useState(true);
   const [saveAsDraft, setSaveAsDraft] = useState(true);
-  const [geometryMode, setGeometryMode] = useState(false);
+  const [questionMode, setQuestionMode] = useState<'MIXED' | 'GEOMETRY_WITH_FIGURE' | 'ESSAY_DRAWING'>('MIXED');
   const [geometryTopic, setGeometryTopic] = useState('Hình học tổng hợp (Có hình vẽ)');
 
   // UI State
@@ -143,12 +143,9 @@ export default function AiQuestionModal({
         },
         use_web_context: useWebContext,
         save_as_draft: saveAsDraft,
-        question_mode:
-          subject.toLowerCase().includes('toán') && geometryMode
-            ? 'GEOMETRY_WITH_FIGURE'
-            : 'MIXED',
+        question_mode: subject.toLowerCase().includes('toán') ? questionMode : 'MIXED',
         geometry_topic:
-          subject.toLowerCase().includes('toán') && geometryMode
+          subject.toLowerCase().includes('toán') && questionMode !== 'MIXED'
             ? geometryTopic
             : undefined,
       });
@@ -292,25 +289,52 @@ export default function AiQuestionModal({
               {/* Geometry Mode Panel (Only for Toán) */}
               {subject.toLowerCase().includes('toán') && (
                 <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 space-y-3">
-                  <label className="flex items-start gap-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={geometryMode}
-                      onChange={(e) => setGeometryMode(e.target.checked)}
-                      className="w-4 h-4 rounded text-sky-600 focus:ring-sky-500 border-slate-300 mt-0.5"
-                    />
-                    <div className="flex-1">
-                      <span className="text-xs font-bold text-sky-950 flex items-center gap-1.5">
-                        📐 Chế độ Chuyên đề Hình học (Tự động sinh câu hỏi kèm Hình vẽ SVG)
-                      </span>
-                      <p className="text-[11px] text-sky-800 mt-0.5">
-                        AI sẽ sinh thông số hình học chuẩn toán học và hệ thống tự dựng hình vẽ sắc nét kèm góc vuông, chiều cao, phần tô màu.
-                      </p>
-                    </div>
-                  </label>
+                  <div className="text-xs font-bold text-sky-950 flex items-center gap-1.5">
+                    📐 Chế độ Sinh Câu Hỏi Hình Học & Vẽ Hình (Môn Toán)
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setQuestionMode('MIXED')}
+                      className={`p-2.5 rounded-xl border text-left text-xs transition ${
+                        questionMode === 'MIXED'
+                          ? 'bg-slate-900 text-white border-slate-900 font-bold shadow-xs'
+                          : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div>🔢 Toán Tổng Hợp</div>
+                      <div className="text-[10px] opacity-80 font-normal mt-0.5">Trắc nghiệm số học & hình học</div>
+                    </button>
 
-                  {geometryMode && (
-                    <div className="pl-7 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setQuestionMode('GEOMETRY_WITH_FIGURE')}
+                      className={`p-2.5 rounded-xl border text-left text-xs transition ${
+                        questionMode === 'GEOMETRY_WITH_FIGURE'
+                          ? 'bg-sky-600 text-white border-sky-600 font-bold shadow-xs'
+                          : 'bg-white text-slate-700 border-sky-200 hover:bg-sky-50'
+                      }`}
+                    >
+                      <div>📐 Trắc Nghiệm Hình Học</div>
+                      <div className="text-[10px] opacity-85 font-normal mt-0.5">100% có hình vẽ SVG chuẩn</div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setQuestionMode('ESSAY_DRAWING')}
+                      className={`p-2.5 rounded-xl border text-left text-xs transition ${
+                        questionMode === 'ESSAY_DRAWING'
+                          ? 'bg-rose-600 text-white border-rose-600 font-bold shadow-xs'
+                          : 'bg-white text-slate-700 border-rose-200 hover:bg-rose-50'
+                      }`}
+                    >
+                      <div>✍️ Tự Luận Vẽ Hình</div>
+                      <div className="text-[10px] opacity-85 font-normal mt-0.5">Học sinh vẽ thêm hình & giải</div>
+                    </button>
+                  </div>
+
+                  {questionMode !== 'MIXED' && (
+                    <div className="pt-1">
                       <label className="block text-[11px] font-bold text-sky-900 mb-1">
                         Chọn nhóm chuyên đề Hình học:
                       </label>
@@ -737,22 +761,28 @@ export default function AiQuestionModal({
                         />
                       )}
 
-                      {/* 4 Options Grid */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        {q.options.map((opt) => (
-                          <div
-                            key={opt.key}
-                            className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 ${
-                              opt.is_correct
-                                ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold'
-                                : 'border-slate-200 bg-white text-slate-700'
-                            }`}
-                          >
-                            <span className="font-bold shrink-0">{opt.key}.</span>
-                            <span>{opt.text}</span>
-                          </div>
-                        ))}
-                      </div>
+                      {/* 4 Options Grid or Essay Drawing Badge */}
+                      {q.question_type === 'ESSAY_DRAWING' ? (
+                        <div className="rounded-xl bg-rose-50/70 border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-800">
+                          ✍️ Bài tập Tự luận Vẽ hình — Học sinh sẽ sử dụng bảng vẽ tương tác trực tiếp trên hình và viết lời giải chi tiết.
+                        </div>
+                      ) : (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                          {q.options.map((opt) => (
+                            <div
+                              key={opt.key}
+                              className={`p-2.5 rounded-xl border text-xs flex items-start gap-2 ${
+                                opt.is_correct
+                                  ? 'border-emerald-500 bg-emerald-50 text-emerald-950 font-bold'
+                                  : 'border-slate-200 bg-white text-slate-700'
+                              }`}
+                            >
+                              <span className="font-bold shrink-0">{opt.key}.</span>
+                              <span>{opt.text}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
 
                       {/* Explanation */}
                       {q.explanation && (

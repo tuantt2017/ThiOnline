@@ -1,7 +1,7 @@
 import json
 from datetime import datetime
 from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from app.models.question import (
     QuestionDifficulty,
     QuestionSource,
@@ -83,31 +83,32 @@ class QuestionBase(BaseModel):
 
 class QuestionCreate(QuestionBase):
     options: List[QuestionOptionCreate] = Field(
-        ...,
-        min_length=2,
-        description="Danh sách phương án (thường là 4 phương án A, B, C, D)",
+        default_factory=list,
+        description="Danh sách phương án (4 phương án A, B, C, D cho trắc nghiệm; để trống nếu là Tự luận vẽ hình)",
     )
 
-    @field_validator("options")
-    @classmethod
-    def validate_options(cls, v: List[QuestionOptionCreate]) -> List[QuestionOptionCreate]:
-        if not v:
-            raise ValueError("Câu hỏi phải có ít nhất 2 phương án lựa chọn")
-        
-        correct_count = sum(1 for opt in v if opt.is_correct)
+    @model_validator(mode="after")
+    def validate_options_by_type(self) -> "QuestionCreate":
+        if self.question_type == QuestionType.ESSAY_DRAWING:
+            return self
+
+        if not self.options or len(self.options) < 2:
+            raise ValueError("Câu hỏi trắc nghiệm phải có ít nhất 2 phương án lựa chọn")
+
+        correct_count = sum(1 for opt in self.options if opt.is_correct)
         if correct_count != 1:
             raise ValueError(f"Câu hỏi trắc nghiệm phải có chính xác 1 đáp án đúng (hiện có: {correct_count})")
-        
-        # Kiểm tra trùng key
-        keys = [opt.option_key.strip().upper() for opt in v]
+
+        keys = [opt.option_key.strip().upper() for opt in self.options]
         if len(keys) != len(set(keys)):
             raise ValueError("Các nhãn phương án không được trùng lặp (ví dụ: A, B, C, D)")
-        
-        return v
+
+        return self
 
 
 class QuestionUpdate(BaseModel):
     content: Optional[str] = Field(None, min_length=3)
+    question_type: Optional[QuestionType] = None
     difficulty: Optional[QuestionDifficulty] = None
     status: Optional[QuestionStatus] = None
     subject: Optional[str] = None
@@ -132,9 +133,9 @@ class QuestionUpdate(BaseModel):
     @field_validator("options")
     @classmethod
     def validate_options_if_present(
-        cls, v: Optional[List[QuestionOptionCreate]]
+        cls, v: Optional[List[QuestionOptionCreate]], info
     ) -> Optional[List[QuestionOptionCreate]]:
-        if v is not None:
+        if v is not None and len(v) > 0:
             if len(v) < 2:
                 raise ValueError("Câu hỏi phải có ít nhất 2 phương án lựa chọn")
             correct_count = sum(1 for opt in v if opt.is_correct)

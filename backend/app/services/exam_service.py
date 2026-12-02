@@ -1,10 +1,15 @@
+import json
+import logging
 import random
+import re
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Tuple
+import httpx
 from fastapi import HTTPException, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import settings
 from app.models.exam import (
     AttemptAnswer,
     AttemptStatus,
@@ -14,10 +19,14 @@ from app.models.exam import (
     ExamQuestion,
     ExamStatus,
 )
-from app.models.question import Question, QuestionOption, QuestionStatus
+from app.models.question import Question, QuestionOption, QuestionStatus, QuestionType
 from app.models.user import User, UserRole
 from app.schemas.exam import (
+    AiEssayGradeRequest,
+    AiEssayGradeResponse,
+    AiEssayGradeSuggestion,
     AnswerSubmitInput,
+    EssayGradeRequest,
     ExamAttemptResultResponse,
     ExamCreateInput,
     ExamReportResponse,
@@ -30,7 +39,10 @@ from app.schemas.exam import (
     QuestionAnalyticsItem,
 )
 from app.schemas.question import parse_figure_data_value
+from app.services.gemini_service import GeminiKnowledgeService
 from app.services.reward_service import RewardService
+
+logger = logging.getLogger(__name__)
 
 
 
@@ -366,6 +378,14 @@ def get_student_attempt_room(
         .all()
     )
     saved_answers = {a.question_id: a.selected_option_key for a in answers_rows if a.selected_option_key}
+    saved_essay_answers: Dict[int, Dict[str, Any]] = {}
+    for a in answers_rows:
+        parsed_drawing = parse_figure_data_value(a.drawing_data)
+        if a.answer_text is not None or parsed_drawing is not None:
+            saved_essay_answers[a.question_id] = {
+                "answer_text": a.answer_text or "",
+                "drawing_data": parsed_drawing,
+            }
 
     # Build masked question objects for student
     masked_questions: List[StudentQuestionTakeResponse] = []
@@ -425,6 +445,7 @@ def get_student_attempt_room(
         status=attempt.status,
         questions=masked_questions,
         saved_answers=saved_answers,
+        saved_essay_answers=saved_essay_answers,
     )
 
 
@@ -471,15 +492,29 @@ def autosave_answer(
         )
         .first()
     )
+    fields_set = answer_in.model_fields_set
     if not ans_obj:
         ans_obj = AttemptAnswer(
             attempt_id=attempt.id,
             question_id=answer_in.question_id,
             selected_option_key=answer_in.selected_option_key,
+            answer_text=answer_in.answer_text,
+            drawing_data=json.dumps(answer_in.drawing_data, ensure_ascii=False)
+            if answer_in.drawing_data is not None
+            else None,
         )
         db.add(ans_obj)
     else:
-        ans_obj.selected_option_key = answer_in.selected_option_key
+        if "selected_option_key" in fields_set:
+            ans_obj.selected_option_key = answer_in.selected_option_key
+        if "answer_text" in fields_set:
+            ans_obj.answer_text = answer_in.answer_text
+        if "drawing_data" in fields_set:
+            ans_obj.drawing_data = (
+                json.dumps(answer_in.drawing_data, ensure_ascii=False)
+                if answer_in.drawing_data is not None
+                else None
+            )
 
     db.commit()
     db.refresh(ans_obj)
@@ -514,6 +549,43 @@ def submit_exam_attempt(
     return _auto_submit_attempt(db, attempt)
 
 
+def _build_detailed_answer_dict(
+    q: Question,
+    eq: ExamQuestion,
+    ans_obj: Optional[AttemptAnswer],
+    is_correct: bool,
+    points_earned: float,
+    correct_key: Optional[str],
+    grading_status: str,
+) -> Dict[str, Any]:
+    return {
+        "question_id": q.id,
+        "question_text": q.content,
+        "question_type": q.question_type.value if hasattr(q.question_type, "value") else str(q.question_type),
+        "max_points": eq.points,
+        "figure_type": q.figure_type,
+        "figure_data": parse_figure_data_value(q.figure_data),
+        "image_url": q.image_url,
+        "selected_option_key": ans_obj.selected_option_key if ans_obj else None,
+        "correct_option_key": correct_key,
+        "answer_text": ans_obj.answer_text if ans_obj else None,
+        "drawing_data": parse_figure_data_value(ans_obj.drawing_data) if ans_obj else None,
+        "teacher_feedback": ans_obj.teacher_feedback if ans_obj else None,
+        "grading_status": grading_status,
+        "is_correct": is_correct,
+        "points_earned": points_earned,
+        "explanation": q.explanation,
+        "options": [
+            {
+                "option_key": opt.option_key,
+                "content": opt.content,
+                "is_correct": opt.is_correct,
+            }
+            for opt in q.options
+        ],
+    }
+
+
 def _auto_submit_attempt(db: Session, attempt: ExamAttempt) -> ExamAttemptResultResponse:
     """Internal function to grade attempt and finalize status."""
     now = _ensure_utc(datetime.now(timezone.utc))
@@ -532,6 +604,7 @@ def _auto_submit_attempt(db: Session, attempt: ExamAttempt) -> ExamAttemptResult
 
     total_correct = 0
     total_score = 0.0
+    has_pending_essay = False
 
     detailed_answers = []
 
@@ -539,53 +612,73 @@ def _auto_submit_attempt(db: Session, attempt: ExamAttempt) -> ExamAttemptResult
         q = eq.question
         ans_obj = ans_map.get(q.id)
 
-        selected_key = ans_obj.selected_option_key if ans_obj else None
-
-        # Find correct option
-        correct_opt = next((opt for opt in q.options if opt.is_correct), None)
-        correct_key = correct_opt.option_key if correct_opt else None
-
-        is_correct = (selected_key is not None) and (selected_key == correct_key)
-        points_earned = eq.points if is_correct else 0.0
-
-        if is_correct:
-            total_correct += 1
-            total_score += points_earned
-
-        if ans_obj:
-            ans_obj.is_correct = is_correct
-            ans_obj.points_earned = points_earned
+        if q.question_type == QuestionType.ESSAY_DRAWING:
+            correct_key = None
+            if ans_obj and ans_obj.grading_status == "GRADED":
+                points_earned = ans_obj.points_earned
+                is_correct = ans_obj.is_correct
+                q_grading_status = "GRADED"
+                total_score += points_earned
+                if is_correct:
+                    total_correct += 1
+            else:
+                has_pending_essay = True
+                points_earned = 0.0
+                is_correct = False
+                q_grading_status = "PENDING_REVIEW"
+                if ans_obj:
+                    ans_obj.is_correct = False
+                    ans_obj.points_earned = 0.0
+                    ans_obj.grading_status = "PENDING_REVIEW"
+                else:
+                    ans_obj = AttemptAnswer(
+                        attempt_id=attempt.id,
+                        question_id=q.id,
+                        selected_option_key=None,
+                        is_correct=False,
+                        points_earned=0.0,
+                        grading_status="PENDING_REVIEW",
+                    )
+                    db.add(ans_obj)
         else:
-            db.add(
-                AttemptAnswer(
+            selected_key = ans_obj.selected_option_key if ans_obj else None
+            correct_opt = next((opt for opt in q.options if opt.is_correct), None)
+            correct_key = correct_opt.option_key if correct_opt else None
+
+            is_correct = (selected_key is not None) and (selected_key == correct_key)
+            points_earned = eq.points if is_correct else 0.0
+            q_grading_status = "AUTO_GRADED"
+
+            if is_correct:
+                total_correct += 1
+                total_score += points_earned
+
+            if ans_obj:
+                ans_obj.is_correct = is_correct
+                ans_obj.points_earned = points_earned
+                ans_obj.grading_status = "AUTO_GRADED"
+            else:
+                ans_obj = AttemptAnswer(
                     attempt_id=attempt.id,
                     question_id=q.id,
                     selected_option_key=None,
                     is_correct=False,
                     points_earned=0.0,
+                    grading_status="AUTO_GRADED",
                 )
-            )
+                db.add(ans_obj)
 
-        detailed_answers.append({
-            "question_id": q.id,
-            "question_text": q.content,
-            "figure_type": q.figure_type,
-            "figure_data": parse_figure_data_value(q.figure_data),
-            "image_url": q.image_url,
-            "selected_option_key": selected_key,
-            "correct_option_key": correct_key,
-            "is_correct": is_correct,
-            "points_earned": points_earned,
-            "explanation": q.explanation,
-            "options": [
-                {
-                    "option_key": opt.option_key,
-                    "content": opt.content,
-                    "is_correct": opt.is_correct,
-                }
-                for opt in q.options
-            ],
-        })
+        detailed_answers.append(
+            _build_detailed_answer_dict(
+                q=q,
+                eq=eq,
+                ans_obj=ans_obj,
+                is_correct=is_correct,
+                points_earned=points_earned,
+                correct_key=correct_key,
+                grading_status=q_grading_status,
+            )
+        )
 
     # Finalize attempt stats
     attempt.status = AttemptStatus.TIMED_OUT if is_timed_out else AttemptStatus.SUBMITTED
@@ -594,6 +687,7 @@ def _auto_submit_attempt(db: Session, attempt: ExamAttempt) -> ExamAttemptResult
     attempt.percentage = round((total_score / exam.total_points) * 100, 2) if exam.total_points > 0 else 0.0
     attempt.correct_count = total_correct
     attempt.total_count = exam.total_questions
+    attempt.grading_status = "PENDING_REVIEW" if has_pending_essay else "AUTO_GRADED"
 
     db.commit()
 
@@ -608,6 +702,7 @@ def _auto_submit_attempt(db: Session, attempt: ExamAttempt) -> ExamAttemptResult
         exam_id=exam.id,
         exam_title=exam.title,
         status=attempt.status,
+        grading_status=attempt.grading_status,
         score=attempt.score,
         percentage=attempt.percentage,
         correct_count=attempt.correct_count,
@@ -649,39 +744,35 @@ def get_attempt_result(db: Session, attempt_id: int, user: User) -> ExamAttemptR
     for eq in exam.exam_questions:
         q = eq.question
         ans_obj = ans_map.get(q.id)
-        selected_key = ans_obj.selected_option_key if ans_obj else None
         correct_opt = next((opt for opt in q.options if opt.is_correct), None)
         correct_key = correct_opt.option_key if correct_opt else None
 
         is_corr = ans_obj.is_correct if ans_obj else False
         pts = ans_obj.points_earned if ans_obj else 0.0
+        q_g_status = (
+            ans_obj.grading_status
+            if ans_obj and ans_obj.grading_status
+            else ("PENDING_REVIEW" if q.question_type == QuestionType.ESSAY_DRAWING else "AUTO_GRADED")
+        )
 
-        detailed_answers.append({
-            "question_id": q.id,
-            "question_text": q.content,
-            "figure_type": q.figure_type,
-            "figure_data": parse_figure_data_value(q.figure_data),
-            "image_url": q.image_url,
-            "selected_option_key": selected_key,
-            "correct_option_key": correct_key,
-            "is_correct": is_corr,
-            "points_earned": pts,
-            "explanation": q.explanation,
-            "options": [
-                {
-                    "option_key": opt.option_key,
-                    "content": opt.content,
-                    "is_correct": opt.is_correct,
-                }
-                for opt in q.options
-            ],
-        })
+        detailed_answers.append(
+            _build_detailed_answer_dict(
+                q=q,
+                eq=eq,
+                ans_obj=ans_obj,
+                is_correct=is_corr,
+                points_earned=pts,
+                correct_key=correct_key,
+                grading_status=q_g_status,
+            )
+        )
 
     return ExamAttemptResultResponse(
         attempt_id=attempt.id,
         exam_id=exam.id,
         exam_title=exam.title,
         status=attempt.status,
+        grading_status=getattr(attempt, "grading_status", "AUTO_GRADED") or "AUTO_GRADED",
         score=attempt.score or 0.0,
         percentage=attempt.percentage or 0.0,
         correct_count=attempt.correct_count,
@@ -692,6 +783,248 @@ def get_attempt_result(db: Session, attempt_id: int, user: User) -> ExamAttemptR
         submitted_at=_ensure_utc(attempt.submitted_at),
         detailed_answers=detailed_answers,
     )
+
+
+def grade_essay_answers(
+    db: Session,
+    attempt_id: int,
+    grade_in: EssayGradeRequest,
+    teacher: User,
+) -> ExamAttemptResultResponse:
+    """Allow teacher/admin to grade essay drawing questions in a submitted attempt."""
+    attempt = db.query(ExamAttempt).filter(ExamAttempt.id == attempt_id).first()
+    if not attempt:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy lượt thi")
+
+    if attempt.status == AttemptStatus.IN_PROGRESS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Học sinh chưa nộp bài, chưa thể chấm điểm tự luận.",
+        )
+
+    exam = get_exam(db, attempt.exam_id)
+    eq_map = {eq.question_id: eq for eq in exam.exam_questions}
+
+    ans_rows = db.query(AttemptAnswer).filter(AttemptAnswer.attempt_id == attempt.id).all()
+    ans_map = {a.question_id: a for a in ans_rows}
+
+    for g_item in grade_in.grades:
+        eq = eq_map.get(g_item.question_id)
+        if not eq:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Câu hỏi #{g_item.question_id} không thuộc đề thi này.",
+            )
+        clamped_pts = round(max(0.0, min(float(eq.points), float(g_item.points_earned))), 2)
+        ans_obj = ans_map.get(g_item.question_id)
+        if not ans_obj:
+            ans_obj = AttemptAnswer(
+                attempt_id=attempt.id,
+                question_id=g_item.question_id,
+            )
+            db.add(ans_obj)
+            ans_map[g_item.question_id] = ans_obj
+
+        ans_obj.points_earned = clamped_pts
+        ans_obj.is_correct = clamped_pts >= (float(eq.points) * 0.5)
+        ans_obj.teacher_feedback = g_item.teacher_feedback
+        ans_obj.grading_status = "GRADED"
+
+    db.flush()
+
+    # Recompute total attempt score and grading_status
+    total_score = 0.0
+    total_correct = 0
+    still_pending = False
+
+    for eq in exam.exam_questions:
+        ans_obj = ans_map.get(eq.question_id)
+        if eq.question.question_type == QuestionType.ESSAY_DRAWING:
+            if not ans_obj or ans_obj.grading_status != "GRADED":
+                still_pending = True
+            else:
+                total_score += ans_obj.points_earned or 0.0
+                if ans_obj.is_correct:
+                    total_correct += 1
+        else:
+            if ans_obj:
+                total_score += ans_obj.points_earned or 0.0
+                if ans_obj.is_correct:
+                    total_correct += 1
+
+    attempt.score = round(total_score, 2)
+    attempt.percentage = round((total_score / exam.total_points) * 100, 2) if exam.total_points > 0 else 0.0
+    attempt.correct_count = total_correct
+    attempt.grading_status = "PENDING_REVIEW" if still_pending else "GRADED"
+
+    db.commit()
+
+    # Re-evaluate diamond award if score improved after essay grading
+    RewardService.award_exam_diamonds(db, attempt.student_id, exam.id, attempt.score, attempt.id)
+    return get_attempt_result(db, attempt.id, teacher)
+
+
+def _describe_drawing_elements(drawing_data: Optional[Dict[str, Any]]) -> str:
+    """Converts vector drawing strokes/lines/points into readable Vietnamese descriptions for AI evaluation."""
+    if not drawing_data or not isinstance(drawing_data, dict):
+        return "Học sinh chưa vẽ thêm nét nào trên hình."
+
+    parts: List[str] = []
+    elements = drawing_data.get("elements") or []
+    if not isinstance(elements, list) or len(elements) == 0:
+        return "Học sinh chưa vẽ thêm nét nào trên hình."
+
+    for el in elements:
+        if not isinstance(el, dict):
+            continue
+        el_type = el.get("type", "")
+        if el_type in ("line", "dashed_line"):
+            kind = "nét đứt" if el_type == "dashed_line" else "nét liền"
+            from_lbl = el.get("fromLabel") or "điểm đầu"
+            to_lbl = el.get("toLabel") or "điểm cuối"
+            parts.append(f"Vẽ đoạn thẳng ({kind}) nối từ {from_lbl} đến {to_lbl}")
+        elif el_type == "point":
+            lbl = el.get("label") or "Điểm mới"
+            parts.append(f"Đánh dấu điểm mới tên '{lbl}'")
+        elif el_type == "right_angle":
+            lbl = el.get("label") or ""
+            parts.append(f"Ký hiệu góc vuông{f' tại {lbl}' if lbl else ''}")
+        elif el_type == "freehand":
+            parts.append("Vẽ nét tự do phác thảo trên hình")
+
+    return "; ".join(parts) if parts else "Học sinh chưa vẽ thêm nét nào trên hình."
+
+
+def ai_suggest_essay_grades(
+    db: Session,
+    attempt_id: int,
+    req: AiEssayGradeRequest,
+    teacher: User,
+) -> AiEssayGradeResponse:
+    """Uses Gemini Multimodal Vision (when configured) or structured heuristic to suggest essay drawing grades."""
+    attempt = db.query(ExamAttempt).filter(ExamAttempt.id == attempt_id).first()
+    if not attempt:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy lượt thi")
+
+    exam = get_exam(db, attempt.exam_id)
+    ans_rows = db.query(AttemptAnswer).filter(AttemptAnswer.attempt_id == attempt.id).all()
+    ans_map = {a.question_id: a for a in ans_rows}
+
+    target_eqs = [
+        eq for eq in exam.exam_questions
+        if eq.question.question_type == QuestionType.ESSAY_DRAWING
+        and (req.question_id is None or eq.question_id == req.question_id)
+    ]
+
+    suggestions: List[AiEssayGradeSuggestion] = []
+    use_gemini = GeminiKnowledgeService.is_gemini_configured()
+
+    for eq in target_eqs:
+        q = eq.question
+        max_pts = float(eq.points)
+        ans_obj = ans_map.get(q.id)
+        ans_text = (ans_obj.answer_text or "").strip() if ans_obj else ""
+        drawing_dict = parse_figure_data_value(ans_obj.drawing_data) if ans_obj else None
+        drawing_desc = _describe_drawing_elements(drawing_dict)
+
+        snapshot_b64 = None
+        if isinstance(drawing_dict, dict):
+            snap = drawing_dict.get("snapshot_png")
+            if isinstance(snap, str) and snap.startswith("data:image/png;base64,"):
+                snapshot_b64 = snap.split(",", 1)[1]
+
+        suggestion: Optional[AiEssayGradeSuggestion] = None
+
+        if use_gemini:
+            try:
+                api_key = settings.GEMINI_API_KEY.strip()
+                prompt_text = f"""Bạn là Giáo viên Toán giỏi đang chấm bài Tự luận Hình học (Thang điểm tối đa câu này: {max_pts} điểm).
+
+ĐỀ BÀI:
+{q.content}
+
+ĐÁP ÁN & HƯỚNG DẪN CHẤM MẪU:
+{q.explanation or 'Không có'}
+
+BÀI LÀM CỦA HỌC SINH:
+- Phần vẽ thêm trên hình: {drawing_desc}
+- Phần lời giải tự luận: {ans_text or '(Học sinh bỏ trống phần lời giải)'}
+
+Hãy đánh giá cả hình vẽ thêm (kèm ảnh đính kèm nếu có) và lời giải tự luận, trả về DUY NHẤT 1 JSON object:
+{{
+  "suggested_points": <số thực từ 0 đến {max_pts}, làm tròn 0.25>,
+  "drawing_assessment": "Nhận xét ngắn gọn 1 câu về phần hình học sinh vẽ thêm...",
+  "suggested_feedback": "Lời phê chi tiết mang tính sư phạm và động viên học sinh..."
+}}
+"""
+                parts: List[Dict[str, Any]] = [{"text": prompt_text}]
+                if snapshot_b64:
+                    parts.append({
+                        "inline_data": {
+                            "mime_type": "image/png",
+                            "data": snapshot_b64,
+                        }
+                    })
+
+                model_name = settings.GEMINI_MODEL or "gemini-2.5-flash"
+                url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_name}:generateContent?key={api_key}"
+                with httpx.Client(timeout=25.0) as client:
+                    resp = client.post(
+                        url,
+                        json={
+                            "contents": [{"parts": parts}],
+                            "generationConfig": {"temperature": 0.2, "responseMimeType": "application/json"},
+                        },
+                    )
+                    if resp.status_code == 200:
+                        raw_txt = resp.json()["candidates"][0]["content"]["parts"][0]["text"]
+                        cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_txt.strip())
+                        parsed = json.loads(cleaned)
+                        pts = round(max(0.0, min(max_pts, float(parsed.get("suggested_points", 0)))), 2)
+                        suggestion = AiEssayGradeSuggestion(
+                            question_id=q.id,
+                            suggested_points=pts,
+                            max_points=max_pts,
+                            suggested_feedback=str(parsed.get("suggested_feedback", "")).strip(),
+                            drawing_assessment=str(parsed.get("drawing_assessment", "")).strip() or None,
+                        )
+            except Exception as exc:
+                logger.warning(f"AI Vision chấm tự luận gặp lỗi, dùng fallback heuristic: {exc}")
+
+        if suggestion is None:
+            # Deterministic heuristic grading when Gemini is offline/in test
+            has_drawing = bool(
+                drawing_dict and isinstance(drawing_dict.get("elements"), list) and len(drawing_dict["elements"]) > 0
+            )
+            has_text = len(ans_text) >= 10
+            if not has_drawing and not has_text:
+                pts = 0.0
+                draw_msg = "Học sinh chưa vẽ thêm yếu tố hình học nào."
+                fb_msg = "Em chưa thực hiện vẽ hình phụ và chưa trình bày lời giải. Cần xem lại hướng dẫn mẫu."
+            elif has_drawing and has_text:
+                pts = round(max_pts * 0.85, 2)
+                draw_msg = f"Đã thực hiện vẽ thêm trên hình ({drawing_desc})."
+                fb_msg = "Học sinh đã vẽ thêm hình và có trình bày các bước giải. Giáo viên kiểm tra lại kết quả tính toán cuối cùng trước khi chốt điểm tối đa."
+            elif has_drawing:
+                pts = round(max_pts * 0.4, 2)
+                draw_msg = f"Đã vẽ thêm trên hình ({drawing_desc})."
+                fb_msg = "Em đã có ý thức vẽ thêm hình phụ nhưng chưa viết lời giải chi tiết."
+            else:
+                pts = round(max_pts * 0.5, 2)
+                draw_msg = "Chưa thấy nét vẽ thêm trên hình."
+                fb_msg = "Em có trình bày lời giải bằng chữ nhưng thiếu phần vẽ thêm hình theo yêu cầu đề bài."
+
+            suggestion = AiEssayGradeSuggestion(
+                question_id=q.id,
+                suggested_points=pts,
+                max_points=max_pts,
+                suggested_feedback=fb_msg,
+                drawing_assessment=draw_msg,
+            )
+
+        suggestions.append(suggestion)
+
+    return AiEssayGradeResponse(attempt_id=attempt.id, suggestions=suggestions)
 
 
 def get_student_attempts(db: Session, student: User) -> List[ExamAttemptResultResponse]:
@@ -784,6 +1117,7 @@ def get_exam_report(db: Session, exam_id: int, user: User) -> ExamReportResponse
                 student_name=student.full_name if student else f"Học sinh #{att.student_id}",
                 student_email=student.email if student else "",
                 status=att.status,
+                grading_status=getattr(att, "grading_status", "AUTO_GRADED") or "AUTO_GRADED",
                 score=round(att.score or 0.0, 2),
                 percentage=round(att.percentage or 0.0, 1),
                 correct_count=att.correct_count or 0,

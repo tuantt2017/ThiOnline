@@ -323,5 +323,135 @@ def test_geometry_ai_generation_and_exam_flow(
         assert isinstance(da["figure_data"], dict)
 
 
+def test_essay_drawing_exam_and_grading_flow(client, teacher_headers, student_headers):
+    """Test creating ESSAY_DRAWING questions, student autosave drawing/text, submit, AI & teacher grading."""
+    # 1. Create an ESSAY_DRAWING question directly (options empty allowed)
+    res_q = client.post(
+        "/api/v1/questions/",
+        headers=teacher_headers,
+        json={
+            "subject": "Toán",
+            "grade": 5,
+            "topic": "Hình học",
+            "question_type": "ESSAY_DRAWING",
+            "difficulty": "MEDIUM",
+            "content": "Cho tam giác ABC. Hãy vẽ đường cao AH từ đỉnh A xuống cạnh đáy BC và tính diện tích tam giác biết BC = 10 cm, AH = 6 cm.",
+            "figure_type": "GEOMETRY_SPEC",
+            "figure_data": {
+                "shape": "triangle",
+                "labels": {"A": "A", "B": "B", "C": "C", "base": "10 cm"},
+                "show_height": False,
+                "height_label": "h",
+            },
+            "options": [],
+            "explanation": "S = (10 x 6) : 2 = 30 cm²",
+        },
+    )
+    assert res_q.status_code in (200, 201), res_q.text
+    essay_q = res_q.json()
+    assert essay_q["question_type"] == "ESSAY_DRAWING"
+    assert essay_q["options"] == []
+
+    # Approve question
+    res_app = client.post(
+        "/api/v1/questions/batch-status",
+        headers=teacher_headers,
+        json={"question_ids": [essay_q["id"]], "status": "APPROVED"},
+    )
+    assert res_app.status_code == 200
+
+    # 2. Create & publish essay exam
+    res_exam = client.post(
+        "/api/v1/exams/",
+        headers=teacher_headers,
+        json={
+            "title": "Đề Tự luận Vẽ hình Hình học",
+            "subject": "Toán",
+            "grade": 5,
+            "duration_minutes": 20,
+            "total_points": 10.0,
+            "passing_score": 5.0,
+            "shuffle_questions": False,
+            "shuffle_options": False,
+            "question_ids": [essay_q["id"]],
+        },
+    )
+    assert res_exam.status_code in (200, 201), res_exam.text
+    exam_id = res_exam.json()["id"]
+    res_pub = client.post(f"/api/v1/exams/{exam_id}/publish", headers=teacher_headers)
+    assert res_pub.status_code == 200
+
+    # 3. Student starts attempt & saves drawing + essay text
+    res_start = client.post(f"/api/v1/exams/{exam_id}/start", headers=student_headers)
+    assert res_start.status_code == 200
+    attempt_id = res_start.json()["attempt_id"]
+
+    drawing_payload = {
+        "elements": [
+            {"id": "el-1", "type": "dashed_line", "x1": 180, "y1": 40, "x2": 180, "y2": 185},
+            {"id": "el-2", "type": "right_angle", "x": 180, "y": 185, "rotation": 0},
+            {"id": "el-3", "type": "point", "x": 180, "y": 185, "label": "H"},
+        ],
+        "snapshot_png": None,
+    }
+    res_save = client.post(
+        f"/api/v1/exams/attempts/{attempt_id}/answers",
+        headers=student_headers,
+        json={
+            "question_id": essay_q["id"],
+            "answer_text": "Kẻ đường cao AH vuông góc BC. Diện tích tam giác ABC là (10 × 6) : 2 = 30 (cm²).",
+            "drawing_data": drawing_payload,
+        },
+    )
+    assert res_save.status_code == 200, res_save.text
+    saved_ans = res_save.json()
+    assert "30 (cm²)" in saved_ans["answer_text"]
+    assert len(saved_ans["drawing_data"]["elements"]) == 3
+
+    # Verify reload restores saved_essay_answers
+    res_resume = client.post(f"/api/v1/exams/{exam_id}/start", headers=student_headers)
+    assert res_resume.status_code == 200
+    assert str(essay_q["id"]) in res_resume.json()["saved_essay_answers"]
+
+    # 4. Submit exam -> marks PENDING_REVIEW
+    res_sub = client.post(f"/api/v1/exams/attempts/{attempt_id}/submit", headers=student_headers)
+    assert res_sub.status_code == 200
+    sub_data = res_sub.json()
+    assert sub_data["grading_status"] == "PENDING_REVIEW"
+    assert sub_data["detailed_answers"][0]["grading_status"] == "PENDING_REVIEW"
+
+    # 5. AI suggest essay grades (heuristic fallback when no Gemini key or image)
+    res_ai = client.post(
+        f"/api/v1/exams/attempts/{attempt_id}/ai-grade-essay",
+        headers=teacher_headers,
+        json={},
+    )
+    assert res_ai.status_code == 200, res_ai.text
+    ai_data = res_ai.json()
+    assert len(ai_data["suggestions"]) == 1
+    assert ai_data["suggestions"][0]["suggested_points"] > 0
+
+    # 6. Teacher submits final essay grade
+    res_grade = client.post(
+        f"/api/v1/exams/attempts/{attempt_id}/grade-essay",
+        headers=teacher_headers,
+        json={
+            "grades": [
+                {
+                    "question_id": essay_q["id"],
+                    "points_earned": 9.5,
+                    "teacher_feedback": "Vẽ đường cao AH chính xác, trình bày rõ ràng.",
+                }
+            ]
+        },
+    )
+    assert res_grade.status_code == 200, res_grade.text
+    graded = res_grade.json()
+    assert graded["grading_status"] == "GRADED"
+    assert graded["score"] == 9.5
+    assert graded["detailed_answers"][0]["teacher_feedback"] == "Vẽ đường cao AH chính xác, trình bày rõ ràng."
+
+
+
 
 

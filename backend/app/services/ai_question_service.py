@@ -120,41 +120,45 @@ class BackendQuestionValidator:
         if not q_text:
             errors.append("Nội dung câu hỏi không được để trống.")
 
+        q_type_val = str(q_item.get("question_type") or QuestionType.MULTIPLE_CHOICE_SINGLE.value).strip().upper()
+        is_essay = q_type_val == QuestionType.ESSAY_DRAWING.value
+
         options = q_item.get("options", [])
-        if not isinstance(options, list) or len(options) != 4:
-            errors.append(f"Câu hỏi phải chứa chính xác 4 phương án (nhận được {len(options) if isinstance(options, list) else 0}).")
-        else:
-            seen_keys = set()
-            seen_texts = set()
-            correct_count = 0
+        if not is_essay:
+            if not isinstance(options, list) or len(options) != 4:
+                errors.append(f"Câu hỏi phải chứa chính xác 4 phương án (nhận được {len(options) if isinstance(options, list) else 0}).")
+            else:
+                seen_keys = set()
+                seen_texts = set()
+                correct_count = 0
 
-            for opt in options:
-                if not isinstance(opt, dict):
-                    errors.append("Phương án có định dạng không hợp lệ.")
-                    continue
+                for opt in options:
+                    if not isinstance(opt, dict):
+                        errors.append("Phương án có định dạng không hợp lệ.")
+                        continue
 
-                key = str(opt.get("key") or "").strip().upper()
-                text = str(opt.get("text") or opt.get("content") or "").strip()
-                is_correct = bool(opt.get("is_correct"))
+                    key = str(opt.get("key") or "").strip().upper()
+                    text = str(opt.get("text") or opt.get("content") or "").strip()
+                    is_correct = bool(opt.get("is_correct"))
 
-                if key not in {"A", "B", "C", "D"}:
-                    errors.append(f"Mã phương án '{key}' phải là một trong các giá trị A, B, C, D.")
-                if key in seen_keys:
-                    errors.append(f"Trùng lặp mã phương án '{key}'.")
-                seen_keys.add(key)
+                    if key not in {"A", "B", "C", "D"}:
+                        errors.append(f"Mã phương án '{key}' phải là một trong các giá trị A, B, C, D.")
+                    if key in seen_keys:
+                        errors.append(f"Trùng lặp mã phương án '{key}'.")
+                    seen_keys.add(key)
 
-                if not text:
-                    errors.append(f"Nội dung phương án {key} không được để trống.")
+                    if not text:
+                        errors.append(f"Nội dung phương án {key} không được để trống.")
 
-                if text.lower() in seen_texts:
-                    errors.append(f"Trùng lặp nội dung giữa các phương án ('{text[:30]}').")
-                seen_texts.add(text.lower())
+                    if text.lower() in seen_texts:
+                        errors.append(f"Trùng lặp nội dung giữa các phương án ('{text[:30]}').")
+                    seen_texts.add(text.lower())
 
-                if is_correct:
-                    correct_count += 1
+                    if is_correct:
+                        correct_count += 1
 
-            if correct_count != 1:
-                errors.append(f"Câu hỏi phải chứa duy nhất 1 đáp án đúng (tìm thấy {correct_count} đáp án đúng).")
+                if correct_count != 1:
+                    errors.append(f"Câu hỏi phải chứa duy nhất 1 đáp án đúng (tìm thấy {correct_count} đáp án đúng).")
 
         explanation = str(q_item.get("explanation") or "").strip()
         if not explanation:
@@ -359,6 +363,12 @@ class GeminiQuestionGenerator:
                 raw["figure_type"] = fig_type
                 raw["figure_data"] = fig_data
 
+            q_type_enum = QuestionType.MULTIPLE_CHOICE_SINGLE
+            raw_qtype = str(raw.get("question_type") or "").strip().upper()
+            if raw_qtype == QuestionType.ESSAY_DRAWING.value or req.question_mode == "ESSAY_DRAWING":
+                q_type_enum = QuestionType.ESSAY_DRAWING
+                raw["question_type"] = QuestionType.ESSAY_DRAWING.value
+
             is_valid, val_errors = BackendQuestionValidator.validate_question(raw)
 
             diff_val = QuestionDifficulty.MEDIUM
@@ -394,7 +404,8 @@ class GeminiQuestionGenerator:
 
             item = AiGeneratedQuestionItem(
                 question_text=q_text_clean,
-                options=options_list,
+                question_type=q_type_enum,
+                options=[] if q_type_enum == QuestionType.ESSAY_DRAWING else options_list,
                 difficulty=diff_val,
                 topic=req.topic or raw.get("topic"),
                 learning_objective=raw.get("learning_objective"),
@@ -487,8 +498,17 @@ class GeminiQuestionGenerator:
   TUYỆT ĐỐI KHÔNG sinh lại các câu hỏi này hoặc tương tự. Hãy tạo các câu hỏi MỚI với ngữ cảnh và dữ liệu mới hoàn toàn!
 """
 
+        is_essay_drawing = getattr(req, "question_mode", "MIXED") == "ESSAY_DRAWING"
         is_geometry = cls._is_geometry_request(req)
         geometry_instruction = cls._build_geometry_prompt_instruction(req) if is_geometry else ""
+        if is_essay_drawing:
+            geometry_instruction += """
+- CHẾ ĐỘ BÀI TẬP TỰ LUẬN VẼ HÌNH (`question_type: "ESSAY_DRAWING"`):
+  - KHÔNG tạo phương án trắc nghiệm A/B/C/D (đặt `"options": []`).
+  - Đề bài phải yêu cầu học sinh **vẽ thêm yếu tố hình học trực tiếp lên hình đề bài** (ví dụ: vẽ thêm đường cao AH nét đứt, kẻ đoạn nối chia hình chữ L, vẽ tia phân giác, nối bán kính...) rồi trình bày lời giải chi tiết bằng chữ.
+  - Hình nền trong `figure_data` KHÔNG vẽ sẵn phần học sinh phải tự vẽ thêm (ví dụ đặt `"altitude": {"show": false}` để học sinh tự kẻ đường cao!).
+  - Trường `explanation` ghi rõ: (1) Hướng dẫn học sinh cần vẽ thêm nét gì trên hình và (2) Đáp án, lời giải chuẩn theo từng bước để giáo viên / AI chấm bài.
+"""
         geometry_json_example = ""
         if is_geometry:
             geometry_json_example = """
@@ -505,10 +525,17 @@ class GeminiQuestionGenerator:
       "caption": "Hình thang vuông ABCD"
     },"""
 
+        task_kind = "bài tập TỰ LUẬN VẼ HÌNH (options = [])" if is_essay_drawing else "câu hỏi trắc nghiệm chuẩn hóa 4 lựa chọn (Single-Choice Multiple Choice)"
+        mcq_rule = (
+            '1. Đặt `"question_type": "ESSAY_DRAWING"` và `"options": []` (không có A, B, C, D).\n2. Đề bài yêu cầu rõ học sinh phải vẽ thêm yếu tố gì lên hình và trình bày lời giải.'
+            if is_essay_drawing
+            else '1. Mỗi câu hỏi PHẢI CÓ CHÍNH XÁC 4 PHƯƠNG ÁN A, B, C, D.\n2. CHỈ CÓ DUY NHẤT 1 ĐÁP ÁN ĐÚNG (`"is_correct": true`). Các phương án còn lại là `"is_correct": false`.'
+        )
+
         prompt = f"""Bạn là Chuyên gia biên soạn Đề thi và Đánh giá Giáo dục theo chương trình GDPT 2018 Bộ Giáo dục & Đào tạo Việt Nam.
 
 NHIỆM VỤ:
-Tạo danh sách {req.count} câu hỏi trắc nghiệm chuẩn hóa 4 lựa chọn (Single-Choice Multiple Choice) dành cho:
+Tạo danh sách {req.count} {task_kind} dành cho:
 - Môn học: {req.subject}
 - Khối lớp: Lớp {req.grade}
 - Các Chương / Đầu mục được chọn: {chapter_str}
@@ -516,9 +543,8 @@ Tạo danh sách {req.count} câu hỏi trắc nghiệm chuẩn hóa 4 lựa ch�
 - Tỷ lệ độ khó yêu cầu: Dễ {req.difficulty_distribution.easy}%, Trung bình {req.difficulty_distribution.medium}%, Khó {req.difficulty_distribution.hard}%.
 
 QUY TẮC BẮT BUỘC:
-1. Mỗi câu hỏi PHẢI CÓ CHÍNH XÁC 4 PHƯƠNG ÁN A, B, C, D.
-2. CHỈ CÓ DUY NHẤT 1 ĐÁP ÁN ĐÚNG (`"is_correct": true`). Các phương án còn lại là `"is_correct": false`.
-3. Phải có Lời giải / Giải thích chi tiết (`explanation`) giải thích rõ vì sao đáp án đúng và vì sao các phương án khác sai.
+{mcq_rule}
+3. Phải có Lời giải / Giải thích chi tiết (`explanation`).
 5. QUY TẮC BẮT BUỘC VỀ KÝ HIỆU TOÁN HỌC (ĐẶC BIỆT MÔN TOÁN GDPT VIỆT NAM):
    - KHÔNG DÙNG MÃ LATEX '\\times', '\\div', '\\cdot'. Phép nhân phải viết bằng ký hiệu Unicode '×', phép chia viết bằng ':' hoặc '÷'.
    - TUYỆT ĐỐI KHÔNG bao quanh các biểu thức/công thức toán bằng các dấu '$' hoặc '$$' (Ví dụ: Viết 'A = a × 4 + b : 2 - c' chứ KHÔNG được viết '$A = a \\times 4 + b : 2 - c$').
@@ -534,16 +560,17 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
 [
   {{
     "question_text": "Nội dung câu hỏi...",
+    "question_type": "{"ESSAY_DRAWING" if is_essay_drawing else "MULTIPLE_CHOICE_SINGLE"}",
     "difficulty": "EASY",
     "topic": "Tên bài học / chủ đề",
     "learning_objective": "Mục tiêu cần đạt...",
     "explanation": "Lời giải chi tiết...",{geometry_json_example}
-    "options": [
-      {{"key": "A", "text": "Phương án A", "is_correct": false}},
-      {{"key": "B", "text": "Phương án B", "is_correct": true}},
-      {{"key": "C", "text": "Phương án C", "is_correct": false}},
-      {{"key": "D", "text": "Phương án D", "is_correct": false}}
-    ],
+    "options": { "[]" if is_essay_drawing else '''[
+      {"key": "A", "text": "Phương án A", "is_correct": false},
+      {"key": "B", "text": "Phương án B", "is_correct": true},
+      {"key": "C", "text": "Phương án C", "is_correct": false},
+      {"key": "D", "text": "Phương án D", "is_correct": false}
+    ]'''},
     "context_source": {{
       "type": "web",
       "title": "Ứng dụng thực tế bài toán..."
@@ -603,7 +630,7 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
     @staticmethod
     def _is_geometry_request(req: AiQuestionGenerateRequest) -> bool:
         """Detects whether the request explicitly asks for geometry or targets geometry topics."""
-        if getattr(req, "question_mode", "MIXED") == "GEOMETRY_WITH_FIGURE":
+        if getattr(req, "question_mode", "MIXED") in {"GEOMETRY_WITH_FIGURE", "ESSAY_DRAWING"}:
             return True
         if getattr(req, "geometry_topic", None):
             return True
@@ -1091,6 +1118,122 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
             "figure_data": figure_data,
         }
 
+    @staticmethod
+    def _generate_parametric_essay_drawing_question(idx: int, grade: int, diff: str) -> Dict[str, Any]:
+        """Generates an interactive essay drawing exercise where students sketch onto the base figure."""
+        e_type = idx % 4
+        if e_type == 0:
+            base = random.choice([10, 12, 14, 16])
+            h = random.choice([6, 8, 10])
+            area = (base * h) // 2
+            content = (
+                f"Cho tam giác ABC có cạnh đáy BC = {base} cm như hình vẽ bên dưới. "
+                f"Em hãy: (1) Vẽ thêm đường cao AH từ đỉnh A xuống đáy BC bằng nét đứt và đánh dấu góc vuông tại H; "
+                f"(2) Biết chiều cao AH = {h} cm, hãy tính diện tích tam giác ABC."
+            )
+            expl = (
+                f"Bước 1 (Vẽ hình): Dùng công cụ Nét đứt nối từ đỉnh A vuông góc xuống cạnh đáy BC, chấm điểm H tại chân đường vuông góc và đóng ký hiệu góc vuông.\n"
+                f"Bước 2 (Tính toán): Diện tích tam giác ABC là: ({base} × {h}) : 2 = {area} (cm²)."
+            )
+            topic = "Tự luận vẽ đường cao và tính diện tích tam giác"
+            obj = "Vẽ đúng đường cao tam giác và trình bày lời giải tính diện tích."
+            figure_data = {
+                "shape": "triangle",
+                "vertices": ["A", "B", "C"],
+                "dimensions": {"base": base, "unit": "cm"},
+                "labels": {"base": f"{base} cm"},
+                "altitude": {"show": False},
+                "shaded": "none",
+                "caption": "Tam giác ABC (Em hãy vẽ thêm đường cao AH)",
+            }
+        elif e_type == 1:
+            top_b = random.choice([6, 8, 10])
+            bot_b = top_b + random.choice([4, 6])
+            h = random.choice([5, 6, 8])
+            area = ((top_b + bot_b) * h) // 2
+            content = (
+                f"Cho hình thang ABCD có đáy bé AB = {top_b} cm, đáy lớn CD = {bot_b} cm như hình vẽ. "
+                f"Em hãy: (1) Vẽ thêm đường cao BH từ B xuống đáy CD (nét đứt, đánh dấu góc vuông tại H); "
+                f"(2) Tính diện tích hình thang ABCD biết chiều cao BH = {h} cm."
+            )
+            expl = (
+                f"Bước 1 (Vẽ hình): Từ B hạ đường vuông góc BH (nét đứt) xuống cạnh CD, đặt tên điểm H và đánh dấu góc vuông.\n"
+                f"Bước 2 (Tính toán): S_ABCD = ({bot_b} + {top_b}) × {h} : 2 = {area} (cm²)."
+            )
+            topic = "Tự luận vẽ đường cao và tính diện tích hình thang"
+            obj = "Xác định và vẽ được đường cao hình thang, tính diện tích."
+            figure_data = {
+                "shape": "trapezoid",
+                "vertices": ["A", "B", "C", "D"],
+                "is_right": False,
+                "dimensions": {"top_base": top_b, "bottom_base": bot_b, "unit": "cm"},
+                "labels": {"top_base": f"{top_b} cm", "bottom_base": f"{bot_b} cm"},
+                "altitude": {"show": False},
+                "shaded": "none",
+                "caption": "Hình thang ABCD (Em hãy kẻ thêm đường cao BH)",
+            }
+        elif e_type == 2:
+            w = random.choice([12, 16, 18])
+            h = random.choice([6, 8, 10])
+            tri_area = (w * h) // 2
+            content = (
+                f"Cho hình chữ nhật ABCD có chiều dài AB = {w} cm, chiều rộng BC = {h} cm. "
+                f"Em hãy: (1) Kẻ thêm đường chéo AC để chia hình chữ nhật thành 2 tam giác bằng nhau; "
+                f"(2) Tính diện tích tam giác ABC."
+            )
+            expl = (
+                f"Bước 1 (Vẽ hình): Dùng công cụ Đoạn thẳng nối đỉnh A với đỉnh C.\n"
+                f"Bước 2 (Tính toán): Diện tích tam giác vuông ABC = ({w} × {h}) : 2 = {tri_area} (cm²)."
+            )
+            topic = "Tự luận chia hình chữ nhật thành tam giác"
+            obj = "Kẻ đường chéo chia hình chữ nhật và tính diện tích tam giác."
+            figure_data = {
+                "shape": "rectangle",
+                "vertices": ["A", "B", "C", "D"],
+                "dimensions": {"width": w, "height": h, "unit": "cm"},
+                "labels": {"width": f"{w} cm", "height": f"{h} cm"},
+                "diagonal": {"show": False},
+                "shaded": "none",
+                "caption": "Hình chữ nhật ABCD (Em hãy kẻ đường chéo AC)",
+            }
+        else:
+            r = random.choice([5, 6, 8])
+            diam = r * 2
+            circum = round(2 * 3.14 * r, 2)
+            circum_s = f"{circum:g}".replace(".", ",")
+            content = (
+                f"Cho hình tròn tâm O như hình vẽ. Em hãy: "
+                f"(1) Vẽ thêm đường kính AB đi qua tâm O và đặt tên 2 đầu mút A, B trên đường tròn; "
+                f"(2) Biết bán kính OA = {r} cm, hãy tính độ dài đường kính AB và chu vi hình tròn (π ≈ 3,14)."
+            )
+            expl = (
+                f"Bước 1 (Vẽ hình): Kẻ đoạn thẳng đi qua tâm O cắt đường tròn tại A và B, ghi nhãn điểm A, B.\n"
+                f"Bước 2 (Tính toán): Đường kính AB = 2 × {r} = {diam} cm. Chu vi hình tròn C = {diam} × 3,14 = {circum_s} (cm)."
+            )
+            topic = "Tự luận vẽ đường kính và tính chu vi hình tròn"
+            obj = "Vẽ đường kính qua tâm O và tính chu vi hình tròn."
+            figure_data = {
+                "shape": "circle",
+                "center": "O",
+                "dimensions": {"radius": r, "unit": "cm"},
+                "show_radius": False,
+                "show_diameter": False,
+                "shaded": "none",
+                "caption": "Hình tròn tâm O (Em hãy vẽ thêm đường kính AB)",
+            }
+
+        return {
+            "content": content,
+            "question_type": QuestionType.ESSAY_DRAWING.value,
+            "diff": diff,
+            "topic": topic,
+            "obj": obj,
+            "expl": expl,
+            "opts": [],
+            "figure_type": "GEOMETRY_SPEC",
+            "figure_data": figure_data,
+        }
+
     @classmethod
     def _fallback_generate_questions(
         cls,
@@ -1117,10 +1260,13 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
         random.shuffle(diff_pool)
 
         if sub_cat == "TOAN":
+            is_essay = getattr(req, "question_mode", "MIXED") == "ESSAY_DRAWING"
             is_geo = cls._is_geometry_request(req)
             for i in range(count):
                 diff = diff_pool[i]
-                if is_geo or (i % 3 == 2):
+                if is_essay:
+                    q_data = cls._generate_parametric_essay_drawing_question(i, req.grade, diff)
+                elif is_geo or (i % 3 == 2):
                     # Sinh câu hỏi Hình học có hình vẽ (100% nếu chọn chế độ Hình học, hoặc xen kẽ 1/3 nếu Toán tổng hợp)
                     q_data = cls._generate_parametric_geometry_question(
                         i, req.grade, diff, getattr(req, "geometry_topic", None) or req.topic or req.chapter
@@ -1129,6 +1275,7 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
                     q_data = cls._generate_parametric_math_question(i, diff)
                 items.append({
                     "question_text": q_data["content"],
+                    "question_type": q_data.get("question_type", QuestionType.MULTIPLE_CHOICE_SINGLE.value),
                     "difficulty": diff,
                     "topic": req.topic or req.chapter or q_data["topic"],
                     "learning_objective": q_data["obj"],
@@ -2084,7 +2231,7 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
 
             q_db = Question(
                 content=item.question_text,
-                question_type=QuestionType.MULTIPLE_CHOICE_SINGLE,
+                question_type=item.question_type,
                 difficulty=item.difficulty,
                 status=QuestionStatus.REVIEW,  # AI questions require teacher review
                 source=QuestionSource.AI_GENERATED,

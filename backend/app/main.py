@@ -59,6 +59,28 @@ async def lifespan(app: FastAPI):
             if "image_url" not in q_cols:
                 with engine.begin() as conn:
                     conn.execute(text("ALTER TABLE questions ADD COLUMN image_url VARCHAR(500);"))
+
+        # Safe DB migration for essay drawing columns on exam_attempts and attempt_answers
+        if inspector.has_table("exam_attempts"):
+            att_cols = [c["name"] for c in inspector.get_columns("exam_attempts")]
+            if "grading_status" not in att_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE exam_attempts ADD COLUMN grading_status VARCHAR(30) DEFAULT 'AUTO_GRADED';"))
+
+        if inspector.has_table("attempt_answers"):
+            ans_cols = [c["name"] for c in inspector.get_columns("attempt_answers")]
+            if "answer_text" not in ans_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE attempt_answers ADD COLUMN answer_text TEXT;"))
+            if "drawing_data" not in ans_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE attempt_answers ADD COLUMN drawing_data TEXT;"))
+            if "teacher_feedback" not in ans_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE attempt_answers ADD COLUMN teacher_feedback TEXT;"))
+            if "grading_status" not in ans_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE attempt_answers ADD COLUMN grading_status VARCHAR(30) DEFAULT 'AUTO_GRADED';"))
     except Exception as exc:
         print(f"[Migration Info] {exc}")
 

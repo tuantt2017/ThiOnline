@@ -122,8 +122,31 @@ export interface KnowledgeOverviewItem {
 
 export const QuestionType = {
   MULTIPLE_CHOICE_SINGLE: 'MULTIPLE_CHOICE_SINGLE',
+  ESSAY_DRAWING: 'ESSAY_DRAWING',
 } as const;
 export type QuestionType = (typeof QuestionType)[keyof typeof QuestionType];
+
+export interface DrawingElement {
+  id: string;
+  type: 'line' | 'dashed_line' | 'point' | 'right_angle' | 'freehand';
+  x1?: number;
+  y1?: number;
+  x2?: number;
+  y2?: number;
+  fromLabel?: string;
+  toLabel?: string;
+  x?: number;
+  y?: number;
+  label?: string;
+  rotationDeg?: number;
+  points?: { x: number; y: number }[];
+  color?: string;
+}
+
+export interface StudentDrawingPayload {
+  elements: DrawingElement[];
+  snapshot_png?: string;
+}
 
 export const QuestionDifficulty = {
   EASY: 'EASY',
@@ -320,7 +343,7 @@ export interface AiQuestionGenerateRequest {
   };
   use_web_context: boolean;
   save_as_draft: boolean;
-  question_mode?: 'MIXED' | 'GEOMETRY_WITH_FIGURE';
+  question_mode?: 'MIXED' | 'GEOMETRY_WITH_FIGURE' | 'ESSAY_DRAWING';
   geometry_topic?: string;
 }
 
@@ -332,6 +355,7 @@ export interface AiGeneratedOption {
 
 export interface AiGeneratedQuestionItem {
   question_text: string;
+  question_type?: QuestionType;
   options: AiGeneratedOption[];
   difficulty: QuestionDifficulty;
   topic?: string | null;
@@ -473,6 +497,13 @@ export interface StudentExamTakeResponse {
   status: AttemptStatus;
   questions: StudentQuestionTakeResponse[];
   saved_answers: Record<number, string>;
+  saved_essay_answers?: Record<
+    number,
+    {
+      answer_text?: string;
+      drawing_data?: StudentDrawingPayload | null;
+    }
+  >;
 }
 
 export interface ExamAttemptResultResponse {
@@ -480,6 +511,7 @@ export interface ExamAttemptResultResponse {
   exam_id: number;
   exam_title: string;
   status: AttemptStatus;
+  grading_status?: 'AUTO_GRADED' | 'PENDING_REVIEW' | 'GRADED' | string;
   score: number;
   percentage: number;
   correct_count: number;
@@ -492,11 +524,17 @@ export interface ExamAttemptResultResponse {
   detailed_answers: {
     question_id: number;
     question_text: string;
+    question_type?: QuestionType | string;
+    max_points?: number;
     figure_type?: string | null;
     figure_data?: GeometryFigureSpec | null;
     image_url?: string | null;
     selected_option_key?: string | null;
     correct_option_key?: string | null;
+    answer_text?: string | null;
+    drawing_data?: StudentDrawingPayload | null;
+    teacher_feedback?: string | null;
+    grading_status?: string;
     is_correct: boolean;
     points_earned: number;
     explanation?: string | null;
@@ -509,19 +547,21 @@ export interface ExamAttemptResultResponse {
 }
 
 export interface AttemptAnswerResponse {
-  message: string;
+  message?: string;
   attempt_id: number;
   question_id: number;
   selected_option_key?: string | null;
+  answer_text?: string | null;
+  drawing_data?: StudentDrawingPayload | null;
 }
 
 export interface StudentAttemptReport {
-
   attempt_id: number;
   student_id: number;
   student_name: string;
   student_email: string;
   status: AttemptStatus;
+  grading_status?: 'AUTO_GRADED' | 'PENDING_REVIEW' | 'GRADED' | string;
   score: number;
   percentage: number;
   correct_count: number;
@@ -532,8 +572,17 @@ export interface StudentAttemptReport {
   detailed_answers?: {
     question_id: number;
     question_text: string;
+    question_type?: QuestionType | string;
+    max_points?: number;
+    figure_type?: string | null;
+    figure_data?: GeometryFigureSpec | null;
+    image_url?: string | null;
     selected_option_key?: string | null;
     correct_option_key?: string | null;
+    answer_text?: string | null;
+    drawing_data?: StudentDrawingPayload | null;
+    teacher_feedback?: string | null;
+    grading_status?: string;
     is_correct: boolean;
     points_earned: number;
     explanation?: string | null;
@@ -543,6 +592,19 @@ export interface StudentAttemptReport {
       is_correct: boolean;
     }[];
   }[];
+}
+
+export interface AiEssayGradeSuggestion {
+  question_id: number;
+  suggested_points: number;
+  max_points: number;
+  suggested_feedback: string;
+  drawing_assessment?: string | null;
+}
+
+export interface AiEssayGradeResponse {
+  attempt_id: number;
+  suggestions: AiEssayGradeSuggestion[];
 }
 
 export interface QuestionAnalyticsItem {

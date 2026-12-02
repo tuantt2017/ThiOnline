@@ -134,11 +134,17 @@ class StudentExamTakeResponse(BaseModel):
     status: AttemptStatus
     questions: List[StudentQuestionTakeResponse]
     saved_answers: Dict[int, str] = Field(default_factory=dict, description="Bản đồ question_id -> selected_option_key")
+    saved_essay_answers: Dict[int, Dict[str, Any]] = Field(
+        default_factory=dict,
+        description="Bản đồ question_id -> {answer_text, drawing_data} cho câu Tự luận vẽ hình",
+    )
 
 
 class AnswerSubmitInput(BaseModel):
     question_id: int = Field(..., description="ID câu hỏi")
     selected_option_key: Optional[str] = Field(None, description="Phương án được chọn (A, B, C, D) hoặc None nếu bỏ chọn")
+    answer_text: Optional[str] = Field(None, description="Nội dung lời giải tự luận học sinh viết")
+    drawing_data: Optional[Dict[str, Any]] = Field(None, description="Dữ liệu hình vẽ thêm của học sinh (JSON)")
 
 
 class AttemptAnswerResponse(BaseModel):
@@ -146,7 +152,14 @@ class AttemptAnswerResponse(BaseModel):
     attempt_id: int
     question_id: int
     selected_option_key: Optional[str] = None
+    answer_text: Optional[str] = None
+    drawing_data: Optional[Dict[str, Any]] = None
     updated_at: datetime
+
+    @field_validator("drawing_data", mode="before")
+    @classmethod
+    def _parse_drawing_data(cls, v: Any) -> Optional[Dict[str, Any]]:
+        return parse_figure_data_value(v)
 
     model_config = ConfigDict(from_attributes=True)
 
@@ -156,6 +169,7 @@ class ExamAttemptResultResponse(BaseModel):
     exam_id: int
     exam_title: str
     status: AttemptStatus
+    grading_status: str = "AUTO_GRADED"
     score: float
     percentage: float
     correct_count: int
@@ -174,6 +188,7 @@ class StudentAttemptReport(BaseModel):
     student_name: str
     student_email: str
     status: AttemptStatus
+    grading_status: str = "AUTO_GRADED"
     score: float = 0.0
     percentage: float = 0.0
     correct_count: int = 0
@@ -184,6 +199,33 @@ class StudentAttemptReport(BaseModel):
     detailed_answers: List[Dict[str, Any]] = Field(default_factory=list)
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class EssayGradeItemInput(BaseModel):
+    question_id: int
+    points_earned: float = Field(..., ge=0.0)
+    teacher_feedback: Optional[str] = None
+
+
+class EssayGradeRequest(BaseModel):
+    grades: List[EssayGradeItemInput] = Field(..., min_length=1)
+
+
+class AiEssayGradeRequest(BaseModel):
+    question_id: Optional[int] = Field(None, description="ID câu tự luận cần AI gợi ý chấm (bỏ trống để chấm tất cả câu tự luận)")
+
+
+class AiEssayGradeSuggestion(BaseModel):
+    question_id: int
+    suggested_points: float
+    max_points: float
+    suggested_feedback: str
+    drawing_assessment: Optional[str] = None
+
+
+class AiEssayGradeResponse(BaseModel):
+    attempt_id: int
+    suggestions: List[AiEssayGradeSuggestion] = Field(default_factory=list)
 
 
 

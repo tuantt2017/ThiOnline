@@ -5,7 +5,13 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import { formatMathText } from '@/lib/formatMath';
 import GeometryFigure from '@/components/GeometryFigure';
-import { StudentExamTakeResponse, StudentQuestionTakeResponse } from '@/types';
+import GeometryDrawingCanvas from '@/components/GeometryDrawingCanvas';
+import {
+  QuestionType,
+  StudentDrawingPayload,
+  StudentExamTakeResponse,
+  StudentQuestionTakeResponse,
+} from '@/types';
 import {
   Clock,
   CheckCircle2,
@@ -18,6 +24,7 @@ import {
   HelpCircle,
   RefreshCw,
   ShieldAlert,
+  Pencil,
 } from 'lucide-react';
 
 export default function ExamTakePage() {
@@ -35,8 +42,14 @@ export default function ExamTakePage() {
   // Exam state
   const [currentIndex, setCurrentIndex] = useState(0);
   const [userAnswers, setUserAnswers] = useState<Record<number, string>>({});
+  const [essayAnswers, setEssayAnswers] = useState<
+    Record<number, { answer_text?: string; drawing_data?: StudentDrawingPayload | null }>
+  >({});
   const [flaggedQuestions, setFlaggedQuestions] = useState<Set<number>>(new Set());
   const [savingStatus, setSavingStatus] = useState<Record<number, 'saving' | 'saved' | 'error'>>({});
+  const essayDebounceRefs = useRef<Record<number, ReturnType<typeof setTimeout>>>({});
+  const essayAnswersRef = useRef(essayAnswers);
+  essayAnswersRef.current = essayAnswers;
 
   // Timer state
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
@@ -61,6 +74,7 @@ export default function ExamTakePage() {
 
         setTakeData(res);
         setUserAnswers(res.saved_answers || {});
+        setEssayAnswers(res.saved_essay_answers || {});
         setRemainingSeconds(res.remaining_seconds);
       } catch (err: any) {
         console.error('Lỗi khi mở phòng thi:', err);
@@ -75,18 +89,42 @@ export default function ExamTakePage() {
     }
   }, [examId, attemptIdParam]);
 
+  // Flush any pending debounced essay autosave before final submit
+  const flushPendingEssaySaves = useCallback(async () => {
+    if (!takeData) return;
+    const pendingEntries = Object.entries(essayDebounceRefs.current);
+    if (pendingEntries.length === 0) return;
+
+    await Promise.all(
+      pendingEntries.map(async ([qIdStr, timerId]) => {
+        clearTimeout(timerId);
+        delete essayDebounceRefs.current[Number(qIdStr)];
+        const qId = Number(qIdStr);
+        const payload = essayAnswersRef.current[qId];
+        if (payload) {
+          try {
+            await api.autosaveAnswer(takeData.attempt_id, qId, null, payload);
+          } catch (err) {
+            console.error(`Flush essay autosave failed for question ${qId}:`, err);
+          }
+        }
+      })
+    );
+  }, [takeData]);
+
   // Submit handler
   const handleFinalSubmit = useCallback(async () => {
     if (!takeData || isSubmitting) return;
     setIsSubmitting(true);
     try {
+      await flushPendingEssaySaves();
       const result = await api.submitExamAttempt(takeData.attempt_id);
       router.push(`/student/exams/${examId}/result?attemptId=${result.attempt_id}`);
     } catch (err: any) {
       alert(`Lỗi khi nộp bài: ${err.message}`);
       setIsSubmitting(false);
     }
-  }, [takeData, isSubmitting, examId, router]);
+  }, [takeData, isSubmitting, examId, router, flushPendingEssaySaves]);
 
   // Server-Authoritative Countdown Timer
   useEffect(() => {
@@ -127,6 +165,45 @@ export default function ExamTakePage() {
     } catch (err) {
       console.error(`Autosave failed for question ${questionId}:`, err);
       setSavingStatus((prev) => ({ ...prev, [questionId]: 'error' }));
+    }
+  };
+
+  // Handle Essay Drawing / Text Change (Debounced Autosave)
+  const handleEssayChange = (
+    questionId: number,
+    patch: { answer_text?: string; drawing_data?: StudentDrawingPayload | null },
+    immediate = false
+  ) => {
+    if (!takeData) return;
+
+    const currentEntry = essayAnswersRef.current[questionId] || {};
+    const nextEntry = {
+      answer_text: patch.answer_text !== undefined ? patch.answer_text : currentEntry.answer_text,
+      drawing_data: patch.drawing_data !== undefined ? patch.drawing_data : currentEntry.drawing_data,
+    };
+
+    setEssayAnswers((prev) => ({ ...prev, [questionId]: nextEntry }));
+    setSavingStatus((prev) => ({ ...prev, [questionId]: 'saving' }));
+
+    if (essayDebounceRefs.current[questionId]) {
+      clearTimeout(essayDebounceRefs.current[questionId]);
+    }
+
+    const doSave = async () => {
+      delete essayDebounceRefs.current[questionId];
+      try {
+        await api.autosaveAnswer(takeData.attempt_id, questionId, null, nextEntry);
+        setSavingStatus((prev) => ({ ...prev, [questionId]: 'saved' }));
+      } catch (err) {
+        console.error(`Autosave essay failed for question ${questionId}:`, err);
+        setSavingStatus((prev) => ({ ...prev, [questionId]: 'error' }));
+      }
+    };
+
+    if (immediate) {
+      void doSave();
+    } else {
+      essayDebounceRefs.current[questionId] = setTimeout(doSave, 600);
     }
   };
 
@@ -189,7 +266,16 @@ export default function ExamTakePage() {
   const questions = takeData.questions || [];
   const currentQuestion: StudentQuestionTakeResponse | undefined = questions[currentIndex];
   const totalQuestions = questions.length;
-  const answeredCount = Object.keys(userAnswers).length;
+  const isQuestionAnswered = (q: StudentQuestionTakeResponse) => {
+    if (q.question_type === QuestionType.ESSAY_DRAWING) {
+      const entry = essayAnswers[q.id];
+      const hasText = Boolean(entry?.answer_text && entry.answer_text.trim().length > 0);
+      const hasDrawing = Boolean(entry?.drawing_data?.elements && entry.drawing_data.elements.length > 0);
+      return hasText || hasDrawing;
+    }
+    return Boolean(userAnswers[q.id]);
+  };
+  const answeredCount = questions.filter(isQuestionAnswered).length;
   const flaggedCount = flaggedQuestions.size;
   const unansweredCount = Math.max(0, totalQuestions - answeredCount);
 
@@ -251,6 +337,11 @@ export default function ExamTakePage() {
                   <span className="text-xs text-slate-500 font-semibold">
                     Câu {currentIndex + 1} / {totalQuestions} ({currentQuestion.points} điểm)
                   </span>
+                  {currentQuestion.question_type === QuestionType.ESSAY_DRAWING && (
+                    <span className="flex items-center gap-1 text-[11px] text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-md border border-indigo-200 font-bold">
+                      <Pencil className="w-3 h-3 text-indigo-600" /> Tự luận vẽ hình
+                    </span>
+                  )}
                   {savingStatus[currentQuestion.id] === 'saving' && (
                     <span className="flex items-center gap-1 text-[11px] text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-md border border-amber-200 font-semibold">
                       <Save className="w-3 h-3 animate-spin text-amber-600" /> Đang lưu...
@@ -259,6 +350,11 @@ export default function ExamTakePage() {
                   {savingStatus[currentQuestion.id] === 'saved' && (
                     <span className="flex items-center gap-1 text-[11px] text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-md border border-emerald-200 font-semibold">
                       <CheckCircle2 className="w-3 h-3 text-emerald-600" /> Tự động lưu
+                    </span>
+                  )}
+                  {savingStatus[currentQuestion.id] === 'error' && (
+                    <span className="flex items-center gap-1 text-[11px] text-rose-700 bg-rose-50 px-2.5 py-0.5 rounded-md border border-rose-200 font-semibold">
+                      <AlertTriangle className="w-3 h-3 text-rose-600" /> Lỗi lưu tự động
                     </span>
                   )}
                 </div>
@@ -281,47 +377,114 @@ export default function ExamTakePage() {
                 {formatMathText(currentQuestion.content)}
               </div>
 
-              {/* Geometry Figure (if available) */}
-              {(currentQuestion.figure_data || currentQuestion.image_url) && (
-                <div className="mb-8">
-                  <GeometryFigure
-                    figureType={currentQuestion.figure_type}
-                    figureData={currentQuestion.figure_data}
-                    imageUrl={currentQuestion.image_url}
-                  />
-                </div>
-              )}
+              {currentQuestion.question_type === QuestionType.ESSAY_DRAWING ? (
+                <div className="space-y-5">
+                  <div>
+                    <p className="text-xs font-bold text-indigo-700 mb-2">
+                      ✏️ Bảng vẽ hình trực tiếp (Chọn công cụ rồi vẽ lên hình đề bài):
+                    </p>
+                    <GeometryDrawingCanvas
+                      figureType={currentQuestion.figure_type}
+                      figureData={currentQuestion.figure_data}
+                      imageUrl={currentQuestion.image_url}
+                      value={essayAnswers[currentQuestion.id]?.drawing_data || null}
+                      onChange={(drawingPayload) =>
+                        handleEssayChange(
+                          currentQuestion.id,
+                          { drawing_data: drawingPayload },
+                          true
+                        )
+                      }
+                    />
+                  </div>
 
-              {/* Options List */}
-              <div className="space-y-3.5">
-                {currentQuestion.options.map((opt) => {
-                  const isSelected = userAnswers[currentQuestion.id] === opt.option_key;
-                  return (
-                    <button
-                      key={opt.option_key}
-                      onClick={() => handleSelectOption(currentQuestion.id, opt.option_key)}
-                      className={`w-full text-left p-4 rounded-2xl border transition flex items-center gap-4 ${
-                        isSelected
-                          ? 'bg-blue-50/80 border-blue-600 text-blue-950 font-semibold shadow-sm ring-1 ring-blue-500/20'
-                          : 'bg-white border-slate-200/90 text-slate-800 hover:border-blue-300 hover:bg-slate-50/60'
-                      }`}
-                    >
-                      <div
-                        className={`flex items-center justify-center w-8 h-8 rounded-xl font-bold text-sm transition ${
-                          isSelected
-                            ? 'bg-blue-600 text-white shadow-sm'
-                            : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
-                        }`}
-                      >
-                        {opt.option_key}
+                  <div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                      <label className="text-xs font-bold text-slate-700">
+                        📝 Lời giải & bài làm tự luận:
+                      </label>
+                      <div className="flex flex-wrap items-center gap-1">
+                        {['×', ':', '²', '³', '°', '//', '⊥', '△', '∠', '⇒', 'cm²', 'm²'].map(
+                          (sym) => (
+                            <button
+                              key={sym}
+                              type="button"
+                              onClick={() => {
+                                const curText = essayAnswers[currentQuestion.id]?.answer_text || '';
+                                handleEssayChange(
+                                  currentQuestion.id,
+                                  { answer_text: curText ? `${curText}${sym}` : sym },
+                                  false
+                                );
+                              }}
+                              className="px-2 py-0.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 text-xs font-bold text-slate-700 transition"
+                            >
+                              {sym}
+                            </button>
+                          )
+                        )}
                       </div>
-                      <span className="text-sm sm:text-base font-normal flex-1 text-slate-900">
-                        {formatMathText(opt.content)}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                    </div>
+                    <textarea
+                      rows={5}
+                      value={essayAnswers[currentQuestion.id]?.answer_text || ''}
+                      onChange={(e) =>
+                        handleEssayChange(
+                          currentQuestion.id,
+                          { answer_text: e.target.value },
+                          false
+                        )
+                      }
+                      placeholder="Nhập các bước giải, cách vẽ hình và kết quả của em..."
+                      className="w-full rounded-2xl border border-slate-300 bg-white px-4 py-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    />
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Geometry Figure (if available) */}
+                  {(currentQuestion.figure_data || currentQuestion.image_url) && (
+                    <div className="mb-8">
+                      <GeometryFigure
+                        figureType={currentQuestion.figure_type}
+                        figureData={currentQuestion.figure_data}
+                        imageUrl={currentQuestion.image_url}
+                      />
+                    </div>
+                  )}
+
+                  {/* Options List */}
+                  <div className="space-y-3.5">
+                    {currentQuestion.options.map((opt) => {
+                      const isSelected = userAnswers[currentQuestion.id] === opt.option_key;
+                      return (
+                        <button
+                          key={opt.option_key}
+                          onClick={() => handleSelectOption(currentQuestion.id, opt.option_key)}
+                          className={`w-full text-left p-4 rounded-2xl border transition flex items-center gap-4 ${
+                            isSelected
+                              ? 'bg-blue-50/80 border-blue-600 text-blue-950 font-semibold shadow-sm ring-1 ring-blue-500/20'
+                              : 'bg-white border-slate-200/90 text-slate-800 hover:border-blue-300 hover:bg-slate-50/60'
+                          }`}
+                        >
+                          <div
+                            className={`flex items-center justify-center w-8 h-8 rounded-xl font-bold text-sm transition ${
+                              isSelected
+                                ? 'bg-blue-600 text-white shadow-sm'
+                                : 'bg-slate-100 text-slate-600 group-hover:bg-slate-200'
+                            }`}
+                          >
+                            {opt.option_key}
+                          </div>
+                          <span className="text-sm sm:text-base font-normal flex-1 text-slate-900">
+                            {formatMathText(opt.content)}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
             </div>
           ) : (
             <div className="text-center py-12 text-slate-500">Không tìm thấy câu hỏi</div>
@@ -365,7 +528,7 @@ export default function ExamTakePage() {
             <div className="grid grid-cols-5 gap-2.5 mb-6">
               {questions.map((q, idx) => {
                 const isCurrent = idx === currentIndex;
-                const isAnswered = !!userAnswers[q.id];
+                const isAnswered = isQuestionAnswered(q);
                 const isFlagged = flaggedQuestions.has(q.id);
 
                 let btnClass = 'bg-slate-50 border-slate-200 text-slate-600 hover:border-slate-300';

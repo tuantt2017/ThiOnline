@@ -18,8 +18,161 @@ interface Point {
   y: number;
 }
 
-const VIEW_W = 360;
-const VIEW_H = 230;
+export interface GeometrySnapPoint {
+  x: number;
+  y: number;
+  label?: string;
+}
+
+export const GEOMETRY_VIEW_W = 360;
+export const GEOMETRY_VIEW_H = 230;
+const VIEW_W = GEOMETRY_VIEW_W;
+const VIEW_H = GEOMETRY_VIEW_H;
+
+/** Returns exact vertex & midpoint snap anchors matching the rendered SVG coordinates. */
+export function getGeometrySnapPoints(spec?: GeometryFigureSpec | null): GeometrySnapPoint[] {
+  if (!spec || !spec.shape) return [];
+  const shape = spec.shape.toLowerCase();
+  const dims = spec.dimensions || {};
+  const pts: GeometrySnapPoint[] = [];
+
+  const addMid = (p1: Point, p2: Point) => {
+    pts.push({ x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 });
+  };
+
+  if (shape === 'triangle') {
+    const verts = spec.vertices?.length === 3 ? spec.vertices : ['A', 'B', 'C'];
+    const bVal = toNum(dims.base, 12);
+    const hVal = toNum(dims.height, 8);
+    const ratio = Math.min(1.6, Math.max(0.45, hVal / bVal));
+    const drawW = 220;
+    const drawH = Math.min(145, Math.max(85, drawW * ratio * 0.85));
+    const baseY = 182;
+    const topY = baseY - drawH;
+    const B = { x: 70, y: baseY };
+    const C = { x: 70 + drawW, y: baseY };
+    const isIso = (spec.equal_sides || []).length >= 2;
+    const A = { x: isIso ? (B.x + C.x) / 2 : 145, y: topY };
+    const H_foot = { x: A.x, y: baseY };
+    pts.push({ ...A, label: verts[0] }, { ...B, label: verts[1] }, { ...C, label: verts[2] });
+    pts.push({ ...H_foot, label: spec.altitude?.foot_label || 'H' });
+    addMid(A, B);
+    addMid(A, C);
+    addMid(B, C);
+  } else if (shape === 'right_triangle') {
+    const verts = spec.vertices?.length === 3 ? spec.vertices : ['A', 'B', 'C'];
+    const legA = toNum(dims.leg_a, 6);
+    const legB = toNum(dims.leg_b, 8);
+    const maxSide = Math.max(legA, legB);
+    const scale = 140 / maxSide;
+    const drawH = Math.max(70, Math.min(138, legA * scale));
+    const drawW = Math.max(95, Math.min(210, legB * scale));
+    const A = { x: 85, y: 180 };
+    const B = { x: 85, y: 180 - drawH };
+    const C = { x: 85 + drawW, y: 180 };
+    pts.push({ ...A, label: verts[0] }, { ...B, label: verts[1] }, { ...C, label: verts[2] });
+    addMid(A, B);
+    addMid(A, C);
+    addMid(B, C);
+  } else if (shape === 'rectangle' || shape === 'square') {
+    const isSquare = shape === 'square';
+    const verts = spec.vertices?.length === 4 ? spec.vertices : ['A', 'B', 'C', 'D'];
+    const wVal = isSquare ? toNum(dims.side, 8) : toNum(dims.width, 14);
+    const hVal = isSquare ? wVal : toNum(dims.height, 9);
+    const ratio = Math.min(1.15, Math.max(0.4, hVal / wVal));
+    const drawW = isSquare ? 132 : 205;
+    const drawH = isSquare ? 132 : Math.max(76, Math.min(142, drawW * ratio));
+    const x0 = (VIEW_W - drawW) / 2;
+    const y0 = (VIEW_H - 22 - drawH) / 2 + 8;
+    const A = { x: x0, y: y0 };
+    const B = { x: x0 + drawW, y: y0 };
+    const C = { x: x0 + drawW, y: y0 + drawH };
+    const D = { x: x0, y: y0 + drawH };
+    pts.push(
+      { ...A, label: verts[0] },
+      { ...B, label: verts[1] },
+      { ...C, label: verts[2] },
+      { ...D, label: verts[3] }
+    );
+    addMid(A, B);
+    addMid(B, C);
+    addMid(C, D);
+    addMid(D, A);
+  } else if (shape === 'trapezoid') {
+    const verts = spec.vertices?.length === 4 ? spec.vertices : ['A', 'B', 'C', 'D'];
+    const topB = toNum(dims.top_base, 6);
+    const botB = toNum(dims.bottom_base, 10);
+    const hVal = toNum(dims.height, 5);
+    const isRight = Boolean(spec.is_right) || (spec.right_angles || []).length >= 2;
+    const drawBotW = 220;
+    const drawTopW = Math.max(80, Math.min(drawBotW - 35, drawBotW * (topB / Math.max(botB, topB + 1))));
+    const drawH = Math.max(78, Math.min(130, drawBotW * (hVal / Math.max(botB, 1)) * 0.9));
+    const xBotLeft = (VIEW_W - drawBotW) / 2;
+    const yBot = 178;
+    const yTop = yBot - drawH;
+    const xTopLeft = isRight ? xBotLeft : xBotLeft + (drawBotW - drawTopW) * 0.4;
+    const A = { x: xTopLeft, y: yTop };
+    const B = { x: xTopLeft + drawTopW, y: yTop };
+    const C = { x: xBotLeft + drawBotW, y: yBot };
+    const D = { x: xBotLeft, y: yBot };
+    const H_foot = { x: B.x, y: yBot };
+    pts.push(
+      { ...A, label: verts[0] },
+      { ...B, label: verts[1] },
+      { ...C, label: verts[2] },
+      { ...D, label: verts[3] },
+      { ...H_foot, label: spec.altitude?.foot_label || 'H' },
+      { x: A.x, y: yBot }
+    );
+    addMid(A, B);
+    addMid(D, C);
+  } else if (shape === 'parallelogram') {
+    const verts = spec.vertices?.length === 4 ? spec.vertices : ['A', 'B', 'C', 'D'];
+    const drawW = 185;
+    const shift = 46;
+    const drawH = 108;
+    const x0 = (VIEW_W - (drawW + shift)) / 2;
+    const yBot = 176;
+    const yTop = yBot - drawH;
+    const A = { x: x0 + shift, y: yTop };
+    const B = { x: x0 + shift + drawW, y: yTop };
+    const C = { x: x0 + drawW, y: yBot };
+    const D = { x: x0, y: yBot };
+    const H_foot = { x: A.x, y: yBot };
+    pts.push(
+      { ...A, label: verts[0] },
+      { ...B, label: verts[1] },
+      { ...C, label: verts[2] },
+      { ...D, label: verts[3] },
+      { ...H_foot, label: spec.altitude?.foot_label || 'H' }
+    );
+  } else if (shape === 'rhombus') {
+    const verts = spec.vertices?.length === 4 ? spec.vertices : ['A', 'B', 'C', 'D'];
+    const cx = VIEW_W / 2;
+    const cy = 110;
+    const rx = 95;
+    const ry = 68;
+    pts.push(
+      { x: cx, y: cy - ry, label: verts[0] },
+      { x: cx + rx, y: cy, label: verts[1] },
+      { x: cx, y: cy + ry, label: verts[2] },
+      { x: cx - rx, y: cy, label: verts[3] },
+      { x: cx, y: cy, label: spec.labels?.center || 'O' }
+    );
+  } else if (shape === 'circle') {
+    const cx = VIEW_W / 2;
+    const cy = 112;
+    const r = 74;
+    pts.push(
+      { x: cx, y: cy, label: spec.center || 'O' },
+      { x: cx - r, y: cy, label: 'A' },
+      { x: cx + r, y: cy, label: 'B' },
+      { x: cx, y: cy - r },
+      { x: cx, y: cy + r }
+    );
+  }
+  return pts;
+}
 
 function toNum(v: number | string | undefined, fallback: number): number {
   if (typeof v === 'number' && Number.isFinite(v) && v > 0) return v;
@@ -155,7 +308,7 @@ function DimLabel({
   );
 }
 
-function GeometrySvgContent({ spec }: { spec: GeometryFigureSpec }) {
+export function GeometrySvgInner({ spec }: { spec: GeometryFigureSpec }) {
   const uid = useId().replace(/:/g, '');
   const hatchId = `geoHatch-${uid}`;
 
@@ -838,12 +991,7 @@ function GeometrySvgContent({ spec }: { spec: GeometryFigureSpec }) {
   if (!rendered) return null;
 
   return (
-    <svg
-      viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
-      className="w-full h-auto max-h-[260px] select-none"
-      role="img"
-      aria-label={spec.caption || 'Hình vẽ minh họa bài toán hình học'}
-    >
+    <>
       <defs>
         <pattern
           id={hatchId}
@@ -857,6 +1005,19 @@ function GeometrySvgContent({ spec }: { spec: GeometryFigureSpec }) {
         </pattern>
       </defs>
       {rendered}
+    </>
+  );
+}
+
+export function GeometrySvgContent({ spec }: { spec: GeometryFigureSpec }) {
+  return (
+    <svg
+      viewBox={`0 0 ${VIEW_W} ${VIEW_H}`}
+      className="w-full h-auto max-h-[260px] select-none"
+      role="img"
+      aria-label={spec.caption || 'Hình vẽ minh họa bài toán hình học'}
+    >
+      <GeometrySvgInner spec={spec} />
     </svg>
   );
 }
