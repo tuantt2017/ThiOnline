@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { api } from '@/lib/api';
 import { formatMathText } from '@/lib/formatMath';
+import GeometryFigure from '@/components/GeometryFigure';
 import {
   Question,
   QuestionDifficulty,
@@ -13,6 +14,7 @@ import {
   QuestionStats,
   QuestionCreateInput,
   WordImportResult,
+  GeometryFigureSpec,
 } from '@/types';
 import AiQuestionModal from '@/components/AiQuestionModal';
 import {
@@ -90,6 +92,7 @@ export default function QuestionsPage() {
   const [selectedDifficulty, setSelectedDifficulty] = useState<string>('');
   const [selectedStatus, setSelectedStatus] = useState<string>('');
   const [searchQuery, setSearchQuery] = useState('');
+  const [onlyWithFigure, setOnlyWithFigure] = useState(false);
 
   // Bulk actions
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
@@ -109,6 +112,12 @@ export default function QuestionsPage() {
   const [formChapter, setFormChapter] = useState('');
   const [formLesson, setFormLesson] = useState('');
   const [formExplanation, setFormExplanation] = useState('');
+  const [formFigureShape, setFormFigureShape] = useState<string>('');
+  const [formFigureDim1, setFormFigureDim1] = useState<string>('10');
+  const [formFigureDim2, setFormFigureDim2] = useState<string>('6');
+  const [formFigureDim3, setFormFigureDim3] = useState<string>('5');
+  const [formFigureUnit, setFormFigureUnit] = useState<string>('cm');
+  const [formFigureShaded, setFormFigureShaded] = useState<boolean>(true);
   const [formOptions, setFormOptions] = useState([
     { option_key: 'A', content: '', is_correct: true, explanation: '', order_index: 0 },
     { option_key: 'B', content: '', is_correct: false, explanation: '', order_index: 1 },
@@ -139,6 +148,7 @@ export default function QuestionsPage() {
           difficulty: selectedDifficulty || undefined,
           status: selectedStatus || undefined,
           search: searchQuery || undefined,
+          has_figure: onlyWithFigure ? true : undefined,
           page,
           page_size: pageSize,
         }),
@@ -158,6 +168,7 @@ export default function QuestionsPage() {
     selectedDifficulty,
     selectedStatus,
     searchQuery,
+    onlyWithFigure,
     page,
     isTeacherOrAdmin,
   ]);
@@ -199,6 +210,109 @@ export default function QuestionsPage() {
     }
   };
 
+  // Helper to build GeometryFigureSpec from modal builder inputs
+  const buildFormFigureSpec = (): GeometryFigureSpec | null => {
+    if (!formFigureShape) return null;
+    const d1 = parseFloat(formFigureDim1) || 10;
+    const d2 = parseFloat(formFigureDim2) || 6;
+    const d3 = parseFloat(formFigureDim3) || 5;
+    const unit = formFigureUnit.trim() || 'cm';
+    const shaded = formFigureShaded ? 'all' : 'none';
+
+    switch (formFigureShape) {
+      case 'triangle':
+        return {
+          shape: 'triangle',
+          vertices: ['A', 'B', 'C'],
+          dimensions: { base: d1, height: d2, unit },
+          labels: { base: `${d1} ${unit}` },
+          altitude: { show: true, label: `${d2} ${unit}`, foot_label: 'H' },
+          shaded,
+          caption: 'Tam giác ABC',
+        };
+      case 'right_triangle':
+        return {
+          shape: 'right_triangle',
+          vertices: ['A', 'B', 'C'],
+          right_angle_at: 'A',
+          dimensions: { leg_a: d1, leg_b: d2, unit },
+          labels: { leg_a: `${d1} ${unit}`, leg_b: `${d2} ${unit}` },
+          shaded,
+          caption: 'Tam giác ABC vuông tại A',
+        };
+      case 'rectangle':
+        return {
+          shape: 'rectangle',
+          vertices: ['A', 'B', 'C', 'D'],
+          dimensions: { width: d1, height: d2, unit },
+          labels: { width: `${d1} ${unit}`, height: `${d2} ${unit}` },
+          shaded,
+          caption: 'Hình chữ nhật ABCD',
+        };
+      case 'square':
+        return {
+          shape: 'square',
+          vertices: ['A', 'B', 'C', 'D'],
+          dimensions: { side: d1, unit },
+          labels: { side: `${d1} ${unit}` },
+          shaded,
+          caption: 'Hình vuông ABCD',
+        };
+      case 'trapezoid':
+        return {
+          shape: 'trapezoid',
+          vertices: ['A', 'B', 'C', 'D'],
+          is_right: false,
+          dimensions: { top_base: d2, bottom_base: d1, height: d3, unit },
+          labels: { top_base: `${d2} ${unit}`, bottom_base: `${d1} ${unit}` },
+          altitude: { show: true, label: `${d3} ${unit}`, foot_label: 'H' },
+          shaded,
+          caption: 'Hình thang ABCD',
+        };
+      case 'parallelogram':
+        return {
+          shape: 'parallelogram',
+          vertices: ['A', 'B', 'C', 'D'],
+          dimensions: { base: d1, height: d2, unit },
+          labels: { base: `${d1} ${unit}` },
+          altitude: { show: true, label: `${d2} ${unit}`, foot_label: 'H' },
+          shaded,
+          caption: 'Hình bình hành ABCD',
+        };
+      case 'rhombus':
+        return {
+          shape: 'rhombus',
+          vertices: ['A', 'B', 'C', 'D'],
+          dimensions: { diag1: d1, diag2: d2, unit },
+          labels: { diag1: `AC = ${d1} ${unit}`, diag2: `BD = ${d2} ${unit}`, center: 'O' },
+          shaded,
+          caption: 'Hình thoi ABCD',
+        };
+      case 'circle':
+        return {
+          shape: 'circle',
+          center: 'O',
+          dimensions: { radius: d1, unit },
+          show_radius: true,
+          labels: { radius: `r = ${d1} ${unit}` },
+          shaded,
+          caption: 'Hình tròn tâm O',
+        };
+      case 'angle':
+        return {
+          shape: 'angle',
+          subtype: 'supplementary',
+          vertex: 'O',
+          angle_deg: d1,
+          angle_label: `${d1}°`,
+          second_angle_label: 'x',
+          caption: 'Hình minh họa góc',
+        };
+      default:
+        return null;
+    }
+  };
+
   // Open Create/Edit modal
   const openCreateModal = (q?: Question) => {
     if (q) {
@@ -211,6 +325,21 @@ export default function QuestionsPage() {
       setFormChapter(q.chapter || '');
       setFormLesson(q.lesson || '');
       setFormExplanation(q.explanation || '');
+      if (q.figure_type === 'GEOMETRY_SPEC' && q.figure_data?.shape) {
+        const fd = q.figure_data;
+        const dims = fd.dimensions || {};
+        setFormFigureShape(fd.shape);
+        setFormFigureUnit(typeof dims.unit === 'string' ? dims.unit : 'cm');
+        setFormFigureShaded(fd.shaded === true || fd.shaded === 'all');
+        const numericVals = Object.entries(dims)
+          .filter(([k, v]) => k !== 'unit' && typeof v === 'number')
+          .map(([, v]) => String(v));
+        setFormFigureDim1(String(fd.angle_deg ?? numericVals[0] ?? '10'));
+        setFormFigureDim2(String(numericVals[1] ?? '6'));
+        setFormFigureDim3(String(numericVals[2] ?? '5'));
+      } else {
+        setFormFigureShape('');
+      }
       setFormOptions(
         q.options.map((opt, i) => ({
           option_key: opt.option_key,
@@ -230,6 +359,12 @@ export default function QuestionsPage() {
       setFormChapter('');
       setFormLesson('');
       setFormExplanation('');
+      setFormFigureShape('');
+      setFormFigureDim1('10');
+      setFormFigureDim2('6');
+      setFormFigureDim3('5');
+      setFormFigureUnit('cm');
+      setFormFigureShaded(true);
       setFormOptions([
         { option_key: 'A', content: '', is_correct: true, explanation: '', order_index: 0 },
         { option_key: 'B', content: '', is_correct: false, explanation: '', order_index: 1 },
@@ -265,6 +400,7 @@ export default function QuestionsPage() {
 
     setSubmitting(true);
     try {
+      const builtFigure = buildFormFigureSpec();
       const payload: QuestionCreateInput = {
         content: formContent.trim(),
         subject: formSubject,
@@ -274,6 +410,8 @@ export default function QuestionsPage() {
         chapter: formChapter.trim() || undefined,
         lesson: formLesson.trim() || undefined,
         explanation: formExplanation.trim() || undefined,
+        figure_type: builtFigure ? 'GEOMETRY_SPEC' : null,
+        figure_data: builtFigure,
         options: formOptions.map((opt, i) => ({
           option_key: opt.option_key,
           content: opt.content.trim(),
@@ -597,10 +735,23 @@ export default function QuestionsPage() {
             </div>
           </div>
 
-          {/* Bulk Selection Bar */}
-          {isTeacherOrAdmin && questions.length > 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-3 mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500">
-              <div className="flex items-center gap-3">
+          {/* Quick Figure Filter + Bulk Selection Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 mt-4 pt-3 border-t border-slate-100 text-xs text-slate-500">
+            <div className="flex items-center gap-4 flex-wrap">
+              <label className="inline-flex items-center gap-2 cursor-pointer font-semibold text-sky-700 bg-sky-50 px-3 py-1.5 rounded-xl border border-sky-200 hover:bg-sky-100 transition">
+                <input
+                  type="checkbox"
+                  checked={onlyWithFigure}
+                  onChange={(e) => {
+                    setOnlyWithFigure(e.target.checked);
+                    setPage(1);
+                  }}
+                  className="w-3.5 h-3.5 rounded text-sky-600 focus:ring-sky-500"
+                />
+                <span>📐 Chỉ câu có hình vẽ</span>
+              </label>
+
+              {isTeacherOrAdmin && questions.length > 0 && (
                 <button
                   onClick={toggleSelectAll}
                   className="flex items-center gap-1.5 font-medium hover:text-slate-900"
@@ -612,29 +763,29 @@ export default function QuestionsPage() {
                   )}
                   Chọn tất cả trang này ({selectedIds.length}/{questions.length})
                 </button>
-              </div>
-
-              {selectedIds.length > 0 && (
-                <div className="flex items-center gap-2">
-                  <span className="font-semibold text-slate-700">
-                    Đã chọn {selectedIds.length} câu:
-                  </span>
-                  <button
-                    onClick={() => handleBatchStatus('APPROVED')}
-                    className="px-3 py-1 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition"
-                  >
-                    Duyệt tất cả
-                  </button>
-                  <button
-                    onClick={() => handleBatchStatus('REJECTED')}
-                    className="px-3 py-1 bg-rose-600 text-white rounded-lg font-medium hover:bg-rose-700 transition"
-                  >
-                    Từ chối tất cả
-                  </button>
-                </div>
               )}
             </div>
-          )}
+
+            {isTeacherOrAdmin && selectedIds.length > 0 && (
+              <div className="flex items-center gap-2">
+                <span className="font-semibold text-slate-700">
+                  Đã chọn {selectedIds.length} câu:
+                </span>
+                <button
+                  onClick={() => handleBatchStatus('APPROVED')}
+                  className="px-3 py-1 bg-emerald-600 text-white rounded-lg font-medium hover:bg-emerald-700 transition"
+                >
+                  Duyệt tất cả
+                </button>
+                <button
+                  onClick={() => handleBatchStatus('REJECTED')}
+                  className="px-3 py-1 bg-rose-600 text-white rounded-lg font-medium hover:bg-rose-700 transition"
+                >
+                  Từ chối tất cả
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Questions Grid */}
@@ -726,6 +877,18 @@ export default function QuestionsPage() {
                     <div className="text-sm font-medium text-slate-900 leading-relaxed mb-4 whitespace-pre-wrap">
                       {formatMathText(q.content)}
                     </div>
+
+                    {/* Geometry Figure */}
+                    {(q.figure_data || q.image_url) && (
+                      <div className="mb-4">
+                        <GeometryFigure
+                          figureType={q.figure_type}
+                          figureData={q.figure_data}
+                          imageUrl={q.image_url}
+                          compact
+                        />
+                      </div>
+                    )}
 
                     {/* 4 Options Grid */}
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
@@ -946,6 +1109,125 @@ export default function QuestionsPage() {
                   className="w-full text-sm rounded-xl border border-slate-200 bg-slate-50 p-3 focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
+
+              {/* Geometry Figure Builder (Optional for Toán) */}
+              {formSubject.toLowerCase().includes('toán') && (
+                <div className="rounded-xl border border-sky-200 bg-sky-50/50 p-3.5 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <label className="text-xs font-bold text-sky-950">
+                      📐 Hình Vẽ Minh Họa (Tùy chọn)
+                    </label>
+                    <select
+                      value={formFigureShape}
+                      onChange={(e) => setFormFigureShape(e.target.value)}
+                      className="text-xs rounded-lg border border-sky-200 bg-white px-2.5 py-1.5 font-semibold text-slate-800"
+                    >
+                      <option value="">-- Không kèm hình vẽ --</option>
+                      <option value="triangle">Tam giác có đường cao</option>
+                      <option value="right_triangle">Tam giác vuông tại A</option>
+                      <option value="rectangle">Hình chữ nhật</option>
+                      <option value="square">Hình vuông</option>
+                      <option value="trapezoid">Hình thang</option>
+                      <option value="parallelogram">Hình bình hành</option>
+                      <option value="rhombus">Hình thoi</option>
+                      <option value="circle">Hình tròn</option>
+                      <option value="angle">Góc kề bù</option>
+                    </select>
+                  </div>
+
+                  {formFigureShape && (
+                    <div className="space-y-3">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                            {formFigureShape === 'angle'
+                              ? 'Số đo góc (°)'
+                              : formFigureShape === 'circle'
+                              ? 'Bán kính r'
+                              : formFigureShape === 'square'
+                              ? 'Cạnh a'
+                              : formFigureShape === 'trapezoid'
+                              ? 'Đáy lớn'
+                              : 'Cạnh / Đáy 1'}
+                          </label>
+                          <input
+                            type="text"
+                            value={formFigureDim1}
+                            onChange={(e) => setFormFigureDim1(e.target.value)}
+                            className="w-full text-xs rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                          />
+                        </div>
+
+                        {!['square', 'circle', 'angle'].includes(formFigureShape) && (
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                              {formFigureShape === 'trapezoid'
+                                ? 'Đáy bé'
+                                : formFigureShape === 'rhombus'
+                                ? 'Đường chéo 2'
+                                : formFigureShape === 'rectangle'
+                                ? 'Chiều rộng'
+                                : 'Chiều cao / Cạnh 2'}
+                            </label>
+                            <input
+                              type="text"
+                              value={formFigureDim2}
+                              onChange={(e) => setFormFigureDim2(e.target.value)}
+                              className="w-full text-xs rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                            />
+                          </div>
+                        )}
+
+                        {formFigureShape === 'trapezoid' && (
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                              Chiều cao h
+                            </label>
+                            <input
+                              type="text"
+                              value={formFigureDim3}
+                              onChange={(e) => setFormFigureDim3(e.target.value)}
+                              className="w-full text-xs rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                            />
+                          </div>
+                        )}
+
+                        {formFigureShape !== 'angle' && (
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-600 mb-0.5">
+                              Đơn vị
+                            </label>
+                            <input
+                              type="text"
+                              value={formFigureUnit}
+                              onChange={(e) => setFormFigureUnit(e.target.value)}
+                              placeholder="cm, m..."
+                              className="w-full text-xs rounded-lg border border-slate-200 bg-white px-2.5 py-1.5"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={formFigureShaded}
+                          onChange={(e) => setFormFigureShaded(e.target.checked)}
+                          className="w-3.5 h-3.5 rounded text-sky-600"
+                        />
+                        Tô màu/gạch chéo phần diện tích hình
+                      </label>
+
+                      <GeometryFigure
+                        figureType="GEOMETRY_SPEC"
+                        figureData={buildFormFigureSpec()}
+                        compact
+                        allowZoom={false}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* 4 Options */}
               <div>

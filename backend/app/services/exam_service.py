@@ -29,6 +29,7 @@ from app.schemas.exam import (
     TeacherExamsSummaryItem,
     QuestionAnalyticsItem,
 )
+from app.schemas.question import parse_figure_data_value
 from app.services.reward_service import RewardService
 
 
@@ -402,6 +403,9 @@ def get_student_attempt_room(
             grade=q.grade,
             order_index=idx,
             points=eq.points,
+            figure_type=q.figure_type,
+            figure_data=q.figure_data,
+            image_url=q.image_url,
             options=masked_options,
         )
         masked_questions.append(masked_q)
@@ -565,6 +569,9 @@ def _auto_submit_attempt(db: Session, attempt: ExamAttempt) -> ExamAttemptResult
         detailed_answers.append({
             "question_id": q.id,
             "question_text": q.content,
+            "figure_type": q.figure_type,
+            "figure_data": parse_figure_data_value(q.figure_data),
+            "image_url": q.image_url,
             "selected_option_key": selected_key,
             "correct_option_key": correct_key,
             "is_correct": is_correct,
@@ -652,6 +659,9 @@ def get_attempt_result(db: Session, attempt_id: int, user: User) -> ExamAttemptR
         detailed_answers.append({
             "question_id": q.id,
             "question_text": q.content,
+            "figure_type": q.figure_type,
+            "figure_data": parse_figure_data_value(q.figure_data),
+            "image_url": q.image_url,
             "selected_option_key": selected_key,
             "correct_option_key": correct_key,
             "is_correct": is_corr,

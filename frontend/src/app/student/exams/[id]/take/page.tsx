@@ -4,6 +4,7 @@ import React, { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { api } from '@/lib/api';
 import { formatMathText } from '@/lib/formatMath';
+import GeometryFigure from '@/components/GeometryFigure';
 import { StudentExamTakeResponse, StudentQuestionTakeResponse } from '@/types';
 import {
   Clock,
@@ -276,9 +277,20 @@ export default function ExamTakePage() {
               </div>
 
               {/* Question Text */}
-              <div className="text-base sm:text-lg font-bold text-slate-900 leading-relaxed mb-8">
+              <div className="text-base sm:text-lg font-bold text-slate-900 leading-relaxed mb-6">
                 {formatMathText(currentQuestion.content)}
               </div>
+
+              {/* Geometry Figure (if available) */}
+              {(currentQuestion.figure_data || currentQuestion.image_url) && (
+                <div className="mb-8">
+                  <GeometryFigure
+                    figureType={currentQuestion.figure_type}
+                    figureData={currentQuestion.figure_data}
+                    imageUrl={currentQuestion.image_url}
+                  />
+                </div>
+              )}
 
               {/* Options List */}
               <div className="space-y-3.5">

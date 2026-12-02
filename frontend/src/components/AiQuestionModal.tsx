@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { api } from '@/lib/api';
+import GeometryFigure from '@/components/GeometryFigure';
 import {
   Document,
   QuestionDifficulty,
@@ -70,6 +71,8 @@ export default function AiQuestionModal({
   const [hardRatio, setHardRatio] = useState(20);
   const [useWebContext, setUseWebContext] = useState(true);
   const [saveAsDraft, setSaveAsDraft] = useState(true);
+  const [geometryMode, setGeometryMode] = useState(false);
+  const [geometryTopic, setGeometryTopic] = useState('Hình học tổng hợp (Có hình vẽ)');
 
   // UI State
   const [loading, setLoading] = useState(false);
@@ -140,6 +143,14 @@ export default function AiQuestionModal({
         },
         use_web_context: useWebContext,
         save_as_draft: saveAsDraft,
+        question_mode:
+          subject.toLowerCase().includes('toán') && geometryMode
+            ? 'GEOMETRY_WITH_FIGURE'
+            : 'MIXED',
+        geometry_topic:
+          subject.toLowerCase().includes('toán') && geometryMode
+            ? geometryTopic
+            : undefined,
       });
 
       setResult(res);
@@ -277,6 +288,48 @@ export default function AiQuestionModal({
                   />
                 </div>
               </div>
+
+              {/* Geometry Mode Panel (Only for Toán) */}
+              {subject.toLowerCase().includes('toán') && (
+                <div className="rounded-2xl border border-sky-200 bg-sky-50/60 p-4 space-y-3">
+                  <label className="flex items-start gap-3 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={geometryMode}
+                      onChange={(e) => setGeometryMode(e.target.checked)}
+                      className="w-4 h-4 rounded text-sky-600 focus:ring-sky-500 border-slate-300 mt-0.5"
+                    />
+                    <div className="flex-1">
+                      <span className="text-xs font-bold text-sky-950 flex items-center gap-1.5">
+                        📐 Chế độ Chuyên đề Hình học (Tự động sinh câu hỏi kèm Hình vẽ SVG)
+                      </span>
+                      <p className="text-[11px] text-sky-800 mt-0.5">
+                        AI sẽ sinh thông số hình học chuẩn toán học và hệ thống tự dựng hình vẽ sắc nét kèm góc vuông, chiều cao, phần tô màu.
+                      </p>
+                    </div>
+                  </label>
+
+                  {geometryMode && (
+                    <div className="pl-7 pt-1">
+                      <label className="block text-[11px] font-bold text-sky-900 mb-1">
+                        Chọn nhóm chuyên đề Hình học:
+                      </label>
+                      <select
+                        value={geometryTopic}
+                        onChange={(e) => setGeometryTopic(e.target.value)}
+                        className="w-full px-3 py-2 text-xs rounded-xl border border-sky-200 bg-white text-slate-900 font-semibold focus:ring-2 focus:ring-sky-500 focus:outline-none"
+                      >
+                        <option value="Hình học tổng hợp (Có hình vẽ)">Tổng hợp các hình phẳng (Tam giác, Tứ giác, Hình tròn, Góc)</option>
+                        <option value="Tam giác và Tam giác vuông (Pythagore / Đường cao)">Tam giác & Tam giác vuông (Diện tích, Đường cao, Pythagore)</option>
+                        <option value="Hình thang, Hình bình hành và Hình thoi">Hình thang (thường/vuông), Hình bình hành & Hình thoi</option>
+                        <option value="Hình chữ nhật, Hình vuông và Hình ghép tô màu">Hình chữ nhật, Hình vuông & Diện tích phần tô màu</option>
+                        <option value="Hình tròn và Hình quạt tròn">Hình tròn (Chu vi, Diện tích, Bán kính, Hình quạt)</option>
+                        <option value="Góc và Hai đường thẳng song song">Góc (Kề bù, Đối đỉnh) & Hai đường thẳng song song</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Document Selection (Grounding Source) */}
               <div>
@@ -674,6 +727,15 @@ export default function AiQuestionModal({
                       <div className="text-sm font-semibold text-slate-900 leading-relaxed">
                         {q.question_text}
                       </div>
+
+                      {/* Geometry Diagram Preview */}
+                      {(q.figure_data || q.image_url) && (
+                        <GeometryFigure
+                          figureType={q.figure_type}
+                          figureData={q.figure_data}
+                          imageUrl={q.image_url}
+                        />
+                      )}
 
                       {/* 4 Options Grid */}
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">

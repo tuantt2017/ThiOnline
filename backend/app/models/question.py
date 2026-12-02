@@ -74,6 +74,9 @@ class Question(Base):
     topic = Column(String(255), nullable=True)
     learning_objective = Column(Text, nullable=True)
     explanation = Column(Text, nullable=True)
+    figure_type = Column(String(50), nullable=True)  # "GEOMETRY_SPEC" | "IMAGE"
+    figure_data = Column(Text, nullable=True)        # JSON string describing geometric figure
+    image_url = Column(String(500), nullable=True)   # Static/uploaded image fallback
 
     knowledge_node_id = Column(
         Integer,

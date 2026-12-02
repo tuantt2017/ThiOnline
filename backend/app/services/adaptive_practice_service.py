@@ -1,3 +1,4 @@
+import json
 import random
 from typing import List, Tuple
 from sqlalchemy.orm import Session
@@ -136,6 +137,11 @@ class AdaptivePracticeService:
                 for q_item in ai_res.questions:
                     if not q_item.is_valid:
                         continue
+                    fig_data_str = (
+                        json.dumps(q_item.figure_data, ensure_ascii=False)
+                        if q_item.figure_data is not None
+                        else None
+                    )
                     synth_q = Question(
                         content=q_item.question_text,
                         question_type=QuestionType.MULTIPLE_CHOICE_SINGLE,
@@ -147,6 +153,9 @@ class AdaptivePracticeService:
                         topic=q_item.topic or chosen_topic,
                         learning_objective=q_item.learning_objective,
                         explanation=q_item.explanation,
+                        figure_type=q_item.figure_type,
+                        figure_data=fig_data_str,
+                        image_url=q_item.image_url,
                         created_by_id=student.id,
                     )
                     db.add(synth_q)

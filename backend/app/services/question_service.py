@@ -1,3 +1,4 @@
+import json
 from typing import Any, Dict, List, Optional, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy import func
@@ -28,6 +29,10 @@ def create_question(
             detail="Hệ thống chỉ hỗ trợ khối lớp từ 4 đến 9",
         )
 
+    fig_data_str = None
+    if question_in.figure_data is not None:
+        fig_data_str = json.dumps(question_in.figure_data, ensure_ascii=False)
+
     db_question = Question(
         content=question_in.content,
         question_type=question_in.question_type,
@@ -41,6 +46,9 @@ def create_question(
         topic=question_in.topic,
         learning_objective=question_in.learning_objective,
         explanation=question_in.explanation,
+        figure_type=question_in.figure_type,
+        figure_data=fig_data_str,
+        image_url=question_in.image_url,
         knowledge_node_id=question_in.knowledge_node_id,
         document_id=question_in.document_id,
         created_by_id=user_id,
@@ -91,6 +99,7 @@ def get_questions(
     search: Optional[str] = None,
     unused_in_exams_only: Optional[bool] = None,
     prioritize_unused_in_exams: bool = False,
+    has_figure: Optional[bool] = None,
     skip: int = 0,
     limit: int = 20,
 ) -> Tuple[List[Question], int]:
@@ -109,6 +118,10 @@ def get_questions(
         query = query.filter(Question.status == status_filter)
     if source is not None:
         query = query.filter(Question.source == source)
+    if has_figure is True:
+        query = query.filter((Question.figure_data.isnot(None)) | (Question.image_url.isnot(None)))
+    elif has_figure is False:
+        query = query.filter((Question.figure_data.is_(None)) & (Question.image_url.is_(None)))
     if search:
         query = query.filter(
             (Question.content.ilike(f"%{search.strip()}%"))
@@ -228,6 +241,8 @@ def update_question(
     options_data = update_data.pop("options", None)
 
     for field, val in update_data.items():
+        if field == "figure_data" and isinstance(val, dict):
+            val = json.dumps(val, ensure_ascii=False)
         setattr(question, field, val)
 
     if options_data is not None:

@@ -27,6 +27,27 @@ from app.schemas.ai import (
 
 logger = logging.getLogger(__name__)
 
+SUPPORTED_GEOMETRY_SHAPES = {
+    "triangle",
+    "right_triangle",
+    "rectangle",
+    "square",
+    "trapezoid",
+    "parallelogram",
+    "rhombus",
+    "circle",
+    "angle",
+    "composite",
+}
+
+GEOMETRY_KEYWORDS = [
+    "hình học", "hình phẳng", "tam giác", "hình chữ nhật", "hình vuông",
+    "hình thang", "hình bình hành", "hình thoi", "hình tròn", "đường tròn",
+    "diện tích", "chu vi", "góc", "vuông góc", "song song", "pythagore",
+    "pitago", "đồng dạng", "tứ giác", "đa giác", "hình vẽ", "phần tô đậm",
+    "bán kính", "đường kính", "đường cao", "cạnh huyền",
+]
+
 
 def clean_math_notation(text: str) -> str:
     """
@@ -143,8 +164,63 @@ class BackendQuestionValidator:
         if diff_str not in {"EASY", "MEDIUM", "HARD"}:
             errors.append(f"Độ khó '{diff_str}' không hợp lệ (chấp nhận EASY, MEDIUM, HARD).")
 
+        fig_type = q_item.get("figure_type")
+        fig_data = q_item.get("figure_data")
+        if fig_type == "GEOMETRY_SPEC":
+            fig_valid, fig_errors = BackendQuestionValidator.validate_geometry_spec(fig_data)
+            if not fig_valid:
+                errors.extend(fig_errors)
+
         is_valid = len(errors) == 0
         return is_valid, errors
+
+    @staticmethod
+    def validate_geometry_spec(figure_data: Any) -> Tuple[bool, List[str]]:
+        """Validates mathematical invariants of a GEOMETRY_SPEC dictionary."""
+        errors: List[str] = []
+        if not isinstance(figure_data, dict):
+            return False, ["figure_data phải là một JSON object khi figure_type='GEOMETRY_SPEC'."]
+
+        shape = str(figure_data.get("shape") or "").strip().lower()
+        if shape not in SUPPORTED_GEOMETRY_SHAPES:
+            errors.append(
+                f"Loại hình học '{shape}' chưa được hỗ trợ (hỗ trợ: {', '.join(sorted(SUPPORTED_GEOMETRY_SHAPES))})."
+            )
+            return False, errors
+
+        dims = figure_data.get("dimensions") or {}
+        if not isinstance(dims, dict):
+            errors.append("dimensions trong figure_data phải là object.")
+            return False, errors
+
+        # Check all numeric dimension values are positive
+        for dim_key, dim_val in dims.items():
+            if isinstance(dim_val, (int, float)) and not isinstance(dim_val, bool):
+                if dim_val <= 0:
+                    errors.append(f"Kích thước '{dim_key}' phải là số dương (nhận được {dim_val}).")
+
+        # Shape-specific math invariants
+        if shape in {"triangle", "right_triangle"}:
+            a = dims.get("side_a")
+            b = dims.get("side_b")
+            c = dims.get("side_c")
+            if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (a, b, c)):
+                if not (a + b > c and a + c > b and b + c > a):
+                    errors.append(f"Ba cạnh tam giác ({a}, {b}, {c}) vi phạm bất đẳng thức tam giác.")
+
+        if shape == "circle":
+            sector_angle = dims.get("sector_angle")
+            if isinstance(sector_angle, (int, float)) and not isinstance(sector_angle, bool):
+                if sector_angle <= 0 or sector_angle > 360:
+                    errors.append(f"Góc quạt tròn sector_angle phải trong khoảng (0, 360], nhận được {sector_angle}.")
+
+        if shape == "angle":
+            angle_deg = figure_data.get("angle_deg") or dims.get("angle_deg")
+            if isinstance(angle_deg, (int, float)) and not isinstance(angle_deg, bool):
+                if angle_deg <= 0 or angle_deg > 360:
+                    errors.append(f"Số đo góc angle_deg phải trong khoảng (0, 360], nhận được {angle_deg}.")
+
+        return len(errors) == 0, errors
 
 
 class GeminiQuestionGenerator:
@@ -263,6 +339,26 @@ class GeminiQuestionGenerator:
                     )
                 )
 
+            # Sanitize figure_type & figure_data if present
+            fig_type = raw.get("figure_type")
+            fig_data = raw.get("figure_data")
+            img_url = raw.get("image_url")
+            if isinstance(fig_data, str):
+                try:
+                    fig_data = json.loads(fig_data)
+                except Exception:
+                    fig_data = None
+            if fig_data and isinstance(fig_data, dict):
+                if not fig_type:
+                    fig_type = "GEOMETRY_SPEC"
+                if "shape" in fig_data and isinstance(fig_data["shape"], str):
+                    fig_data["shape"] = fig_data["shape"].strip().lower()
+                raw["figure_type"] = fig_type
+                raw["figure_data"] = fig_data
+            elif fig_type == "GEOMETRY_SPEC":
+                raw["figure_type"] = fig_type
+                raw["figure_data"] = fig_data
+
             is_valid, val_errors = BackendQuestionValidator.validate_question(raw)
 
             diff_val = QuestionDifficulty.MEDIUM
@@ -303,6 +399,9 @@ class GeminiQuestionGenerator:
                 topic=req.topic or raw.get("topic"),
                 learning_objective=raw.get("learning_objective"),
                 explanation=expl_clean,
+                figure_type=fig_type,
+                figure_data=fig_data if isinstance(fig_data, dict) else None,
+                image_url=img_url,
                 knowledge_source=k_source,
                 context_source=c_source,
                 is_valid=is_valid,
@@ -388,6 +487,24 @@ class GeminiQuestionGenerator:
   TUYỆT ĐỐI KHÔNG sinh lại các câu hỏi này hoặc tương tự. Hãy tạo các câu hỏi MỚI với ngữ cảnh và dữ liệu mới hoàn toàn!
 """
 
+        is_geometry = cls._is_geometry_request(req)
+        geometry_instruction = cls._build_geometry_prompt_instruction(req) if is_geometry else ""
+        geometry_json_example = ""
+        if is_geometry:
+            geometry_json_example = """
+    "figure_type": "GEOMETRY_SPEC",
+    "figure_data": {
+      "shape": "trapezoid",
+      "vertices": ["A", "B", "C", "D"],
+      "is_right": true,
+      "dimensions": {"top_base": 6, "bottom_base": 10, "height": 5, "unit": "cm"},
+      "labels": {"top_base": "6 cm", "bottom_base": "10 cm", "height": "5 cm"},
+      "right_angles": ["A", "D"],
+      "altitude": {"show": true, "label": "5 cm", "foot_label": "H"},
+      "shaded": "all",
+      "caption": "Hình thang vuông ABCD"
+    },"""
+
         prompt = f"""Bạn là Chuyên gia biên soạn Đề thi và Đánh giá Giáo dục theo chương trình GDPT 2018 Bộ Giáo dục & Đào tạo Việt Nam.
 
 NHIỆM VỤ:
@@ -407,6 +524,7 @@ QUY TẮC BẮT BUỘC:
    - TUYỆT ĐỐI KHÔNG bao quanh các biểu thức/công thức toán bằng các dấu '$' hoặc '$$' (Ví dụ: Viết 'A = a × 4 + b : 2 - c' chứ KHÔNG được viết '$A = a \\times 4 + b : 2 - c$').
    - TUYỆT ĐỐI KHÔNG dùng mã '\\,' hay mã khoảng trắng LaTeX trong các số chục nghìn, trăm nghìn, triệu (Ví dụ: Viết '400 000' hoặc '400000', KHÔNG được viết '400\\,000' hay '9\\,600\\,000').
    - Phân số viết dạng 'a/b' hoặc '(a+b)/c'. Ký hiệu so sánh dùng '≤', '≥', '≠'.
+{geometry_instruction}
 {web_grounding_instruction}
 {doc_instruction}
 {avoid_duplicate_instruction}
@@ -419,7 +537,7 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
     "difficulty": "EASY",
     "topic": "Tên bài học / chủ đề",
     "learning_objective": "Mục tiêu cần đạt...",
-    "explanation": "Lời giải chi tiết...",
+    "explanation": "Lời giải chi tiết...",{geometry_json_example}
     "options": [
       {{"key": "A", "text": "Phương án A", "is_correct": false}},
       {{"key": "B", "text": "Phương án B", "is_correct": true}},
@@ -483,6 +601,50 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
 
 
     @staticmethod
+    def _is_geometry_request(req: AiQuestionGenerateRequest) -> bool:
+        """Detects whether the request explicitly asks for geometry or targets geometry topics."""
+        if getattr(req, "question_mode", "MIXED") == "GEOMETRY_WITH_FIGURE":
+            return True
+        if getattr(req, "geometry_topic", None):
+            return True
+        if "hình học" in (req.subject or "").lower():
+            return True
+        combined_text = " ".join(
+            [
+                req.chapter or "",
+                req.lesson or "",
+                req.topic or "",
+                " ".join(req.chapters or []),
+                " ".join(req.topics or []),
+            ]
+        ).lower()
+        return any(kw in combined_text for kw in GEOMETRY_KEYWORDS)
+
+    @staticmethod
+    def _build_geometry_prompt_instruction(req: AiQuestionGenerateRequest) -> str:
+        """Builds strict prompt instructions for Gemini to output valid GEOMETRY_SPEC JSON."""
+        geo_topic_hint = req.geometry_topic or req.topic or req.lesson or req.chapter or "Hình học phẳng"
+        return f"""
+- QUY TẮC BẮT BUỘC ĐỐI VỚI CÂU HỎI HÌNH HỌC CÓ HÌNH VẼ (LỚP {req.grade}):
+  - Chủ đề hình học trọng tâm: {geo_topic_hint}.
+  - MỌI câu hỏi hình học BẮT BUỘC phải kèm theo `"figure_type": "GEOMETRY_SPEC"` và `"figure_data": {{...}}` để hệ thống tự động dựng hình vẽ vector SVG chuẩn xác cho học sinh quan sát.
+  - TUYỆT ĐỐI KHÔNG tự viết mã `<svg>` hay ASCII art vào `question_text`. Chỉ viết đề bài mô tả rõ ("Quan sát hình vẽ bên dưới...") và đặt thông số chuẩn trong `figure_data`.
+  - KHÔNG làm lộ đáp án trên hình vẽ (chỉ ghi các kích thước/góc giả thiết cho sẵn trong `labels` và `dimensions`).
+  - Các giá trị `"shape"` được phép dùng trong `figure_data`:
+    1) `"triangle"`: `{{"shape":"triangle","vertices":["A","B","C"],"dimensions":{{"base":12,"height":8,"unit":"cm"}},"labels":{{"base":"12 cm"}},"altitude":{{"show":true,"label":"8 cm","foot_label":"H"}},"equal_sides":["AB","AC"],"shaded":"none"}}`
+    2) `"right_triangle"`: `{{"shape":"right_triangle","vertices":["A","B","C"],"right_angle_at":"A","dimensions":{{"leg_a":6,"leg_b":8,"unit":"cm"}},"labels":{{"leg_a":"6 cm","leg_b":"8 cm"}}}}`
+    3) `"rectangle"`: `{{"shape":"rectangle","vertices":["A","B","C","D"],"dimensions":{{"width":14,"height":9,"unit":"cm"}},"labels":{{"width":"14 cm","height":"9 cm"}},"diagonal":{{"show":false}},"shaded":"all"}}`
+    4) `"square"`: `{{"shape":"square","vertices":["A","B","C","D"],"dimensions":{{"side":8,"unit":"cm"}},"labels":{{"side":"8 cm"}},"shaded":"inscribed_circle_diff"}}` (`shaded` có thể là `"all"`, `"half"`, `"inscribed_circle_diff"`, `"none"`)
+    5) `"trapezoid"`: `{{"shape":"trapezoid","vertices":["A","B","C","D"],"is_right":false,"dimensions":{{"top_base":6,"bottom_base":10,"height":5,"unit":"cm"}},"labels":{{"top_base":"6 cm","bottom_base":"10 cm"}},"altitude":{{"show":true,"label":"5 cm","foot_label":"H"}}}}`
+    6) `"parallelogram"`: `{{"shape":"parallelogram","vertices":["A","B","C","D"],"dimensions":{{"base":12,"side":7,"height":6,"unit":"cm"}},"labels":{{"base":"12 cm"}},"altitude":{{"show":true,"label":"6 cm","foot_label":"H"}}}}`
+    7) `"rhombus"`: `{{"shape":"rhombus","vertices":["A","B","C","D"],"dimensions":{{"diag1":12,"diag2":8,"unit":"cm"}},"labels":{{"diag1":"AC = 12 cm","diag2":"BD = 8 cm","center":"O"}}}}`
+    8) `"circle"`: `{{"shape":"circle","center":"O","dimensions":{{"radius":5,"sector_angle":90,"unit":"cm"}},"show_radius":true,"show_diameter":false,"labels":{{"radius":"5 cm"}},"shaded":"all"}}` (`shaded` có thể là `"all"`, `"half"`, `"sector"`, `"none"`)
+    9) `"angle"`: `{{"shape":"angle","subtype":"single_angle|supplementary|vertical_angles|parallel_transversal","vertex":"O","angle_deg":60,"angle_label":"60°","second_angle_label":"x"}}`
+    10) `"composite"`: `{{"shape":"composite","subtype":"l_shape|rect_plus_triangle|rect_plus_semicircle|square_minus_circle","dimensions":{{"a":12,"b":8,"c":5,"d":4,"unit":"cm"}},"labels":{{"a":"12 cm","b":"8 cm","c":"5 cm","d":"4 cm"}},"shaded":"all"}}`
+  - Đảm bảo số liệu trong `dimensions` hợp lệ toán học (dương, tam giác thỏa mãn bất đẳng thức tam giác) và KHỚP 100% với đề bài & đáp án đúng!
+"""
+
+    @staticmethod
     def _normalize_subject(sub: str) -> str:
         s = (sub or "").lower()
         if any(k in s for k in ["sử", "địa", "lịch sử", "địa lí", "địa lý"]):
@@ -502,6 +664,47 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
         if any(k in s for k in ["công nghệ", "kĩ thuật", "kỹ thuật"]):
             return "CONG_NGHE"
         return "CHUNG"
+
+    @staticmethod
+    def _build_unique_mcq_options(correct_val: str, wrong_vals: List[str]) -> Tuple[List[Dict[str, Any]], str]:
+        """Builds 4 shuffled MCQ options A/B/C/D with guaranteed strictly distinct distractor texts."""
+        unique_wrongs: List[str] = []
+        seen_opts = {correct_val.strip().lower()}
+        for w in wrong_vals:
+            w_clean = str(w).strip()
+            if w_clean and w_clean.lower() not in seen_opts:
+                seen_opts.add(w_clean.lower())
+                unique_wrongs.append(w_clean)
+
+        if len(unique_wrongs) < 3:
+            m_unit = re.match(r"^\s*([\d.,]+)\s*(.*)$", correct_val)
+            if m_unit:
+                base_num_str, unit_suffix = m_unit.group(1), m_unit.group(2)
+                try:
+                    base_num = float(base_num_str.replace(",", "."))
+                    sep = " " if unit_suffix and not unit_suffix.startswith(("°", "/")) else ""
+                    for delta in (3, 5, 7, 11, 13, 17, 23):
+                        cand_num = base_num + delta
+                        cand_s = f"{int(cand_num)}" if cand_num == int(cand_num) else f"{cand_num:g}".replace(".", ",")
+                        cand_full = f"{cand_s}{sep}{unit_suffix}".strip()
+                        if cand_full.lower() not in seen_opts:
+                            seen_opts.add(cand_full.lower())
+                            unique_wrongs.append(cand_full)
+                            if len(unique_wrongs) == 3:
+                                break
+                except ValueError:
+                    pass
+
+        all_opts = [{"text": correct_val, "is_correct": True}] + [
+            {"text": w, "is_correct": False} for w in unique_wrongs[:3]
+        ]
+        random.shuffle(all_opts)
+        opts = [
+            {"key": chr(65 + i), "text": o["text"], "is_correct": o["is_correct"]}
+            for i, o in enumerate(all_opts)
+        ]
+        correct_key = next(o["key"] for o in opts if o["is_correct"])
+        return opts, correct_key
 
     @staticmethod
     def _generate_parametric_math_question(idx: int, diff: str) -> Dict[str, Any]:
@@ -585,13 +788,7 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
             obj = "Thực hiện phép cộng hai phân số cùng mẫu số."
             expl = f"Muốn cộng hai phân số cùng mẫu số, ta cộng hai tử số và giữ nguyên mẫu số: ({a} + {c})/{b} = {res_num}/{b}."
 
-        all_opts = [{"text": correct_val, "is_correct": True}] + [{"text": w, "is_correct": False} for w in wrong_vals]
-        random.shuffle(all_opts)
-        opts = []
-        for i, o in enumerate(all_opts):
-            opts.append({"key": chr(65 + i), "text": o["text"], "is_correct": o["is_correct"]})
-
-        correct_key = next(o["key"] for o in opts if o["is_correct"])
+        opts, correct_key = GeminiQuestionGenerator._build_unique_mcq_options(correct_val, wrong_vals)
         return {
             "content": content,
             "diff": diff,
@@ -599,6 +796,299 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
             "obj": obj,
             "expl": f"Chọn {correct_key}. {expl}",
             "opts": opts,
+        }
+
+    @staticmethod
+    def _generate_parametric_geometry_question(
+        idx: int,
+        grade: int,
+        diff: str,
+        geometry_topic: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Generates mathematically accurate geometry questions with GEOMETRY_SPEC figure_data."""
+        topic_lower = (geometry_topic or "").lower()
+        # Allow targeted shape selection if topic mentions specific shapes
+        if "tam giác" in topic_lower or "pythagore" in topic_lower:
+            candidates = [0, 1]
+        elif "thang" in topic_lower:
+            candidates = [3]
+        elif "bình hành" in topic_lower or "thoi" in topic_lower:
+            candidates = [4, 5]
+        elif "tròn" in topic_lower:
+            candidates = [6, 7]
+        elif "góc" in topic_lower or "song song" in topic_lower:
+            candidates = [8]
+        elif "chữ nhật" in topic_lower or "vuông" in topic_lower:
+            candidates = [2, 7]
+        else:
+            candidates = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+        g_type = candidates[idx % len(candidates)]
+        figure_data: Dict[str, Any] = {}
+
+        if g_type == 0:
+            # Tam giác có đường cao -> tính diện tích
+            base = random.choice([8, 10, 12, 14, 16, 18])
+            height = random.choice([5, 6, 7, 8, 9, 10])
+            area = (base * height) / 2
+            area_str = f"{int(area)}" if area == int(area) else f"{area:.1f}".replace(".", ",")
+            content = (
+                f"Cho tam giác ABC có độ dài đáy BC = {base} cm và chiều cao AH = {height} cm như hình vẽ bên dưới. "
+                f"Diện tích của tam giác ABC là:"
+            )
+            correct_val = f"{area_str} cm²"
+            wrong_vals = [
+                f"{base * height} cm²",
+                f"{int(area) + 12} cm²",
+                f"{max(4, int(area) - 6)} cm²",
+            ]
+            topic = "Diện tích hình tam giác"
+            obj = "Vận dụng công thức S = (đáy × chiều cao) : 2 và đọc thông số từ hình vẽ."
+            expl = f"Diện tích tam giác ABC = ({base} × {height}) : 2 = {area_str} (cm²)."
+            figure_data = {
+                "shape": "triangle",
+                "vertices": ["A", "B", "C"],
+                "dimensions": {"base": base, "height": height, "unit": "cm"},
+                "labels": {"base": f"{base} cm"},
+                "altitude": {"show": True, "label": f"{height} cm", "foot_label": "H"},
+                "shaded": "all",
+                "caption": "Tam giác ABC với đường cao AH",
+            }
+        elif g_type == 1:
+            # Tam giác vuông (Lớp 7-9: Pythagore, Lớp 4-6: Diện tích tam giác vuông)
+            triples = [(3, 4, 5), (6, 8, 10), (5, 12, 13), (9, 12, 15)]
+            a, b, c = random.choice(triples)
+            if grade >= 7:
+                content = (
+                    f"Cho tam giác ABC vuông tại A có độ dài hai cạnh góc vuông AB = {a} cm và AC = {b} cm "
+                    f"(xem hình vẽ). Độ dài cạnh huyền BC bằng:"
+                )
+                correct_val = f"{c} cm"
+                wrong_vals = [f"{a + b} cm", f"{c + 2} cm", f"{max(2, c - 2)} cm"]
+                topic = "Định lý Pythagore trong tam giác vuông"
+                obj = "Tính cạnh huyền tam giác vuông khi biết hai cạnh góc vuông."
+                expl = f"Áp dụng định lý Pythagore: BC² = AB² + AC² = {a}² + {b}² = {a*a + b*b} ⇒ BC = {c} cm."
+            else:
+                area = (a * b) // 2
+                content = (
+                    f"Cho tam giác ABC vuông tại A có AB = {a} cm và AC = {b} cm như hình vẽ. "
+                    f"Diện tích tam giác vuông ABC là:"
+                )
+                correct_val = f"{area} cm²"
+                wrong_vals = [f"{a * b} cm²", f"{area + 6} cm²", f"{max(3, area - 3)} cm²"]
+                topic = "Diện tích tam giác vuông"
+                obj = "Tính diện tích tam giác vuông bằng nửa tích hai cạnh góc vuông."
+                expl = f"Diện tích tam giác vuông ABC = ({a} × {b}) : 2 = {area} (cm²)."
+            figure_data = {
+                "shape": "right_triangle",
+                "vertices": ["A", "B", "C"],
+                "right_angle_at": "A",
+                "dimensions": {"leg_a": a, "leg_b": b, "unit": "cm"},
+                "labels": {"leg_a": f"{a} cm", "leg_b": f"{b} cm"},
+                "shaded": "none",
+                "caption": "Tam giác ABC vuông tại A",
+            }
+        elif g_type == 2:
+            # Hình chữ nhật ghép hoặc tính chu vi/diện tích
+            w = random.choice([12, 14, 16, 18, 20])
+            h = random.choice([6, 8, 9, 10])
+            area = w * h
+            perim = 2 * (w + h)
+            content = (
+                f"Cho mảnh đất hình chữ nhật ABCD có chiều dài AB = {w} m và chiều rộng AD = {h} m "
+                f"như hình vẽ. Diện tích của mảnh đất đó là:"
+            )
+            correct_val = f"{area} m²"
+            wrong_vals = [f"{perim} m²", f"{area + 24} m²", f"{max(10, area - 20)} m²"]
+            topic = "Chu vi và diện tích hình chữ nhật"
+            obj = "Tính diện tích hình chữ nhật dựa trên kích thước hình vẽ."
+            expl = f"Diện tích hình chữ nhật ABCD = {w} × {h} = {area} (m²)."
+            figure_data = {
+                "shape": "rectangle",
+                "vertices": ["A", "B", "C", "D"],
+                "dimensions": {"width": w, "height": h, "unit": "m"},
+                "labels": {"width": f"{w} m", "height": f"{h} m"},
+                "shaded": "all",
+                "caption": "Hình chữ nhật ABCD",
+            }
+        elif g_type == 3:
+            # Hình thang (thường hoặc vuông)
+            is_right = (idx % 2 == 0)
+            top_b = random.choice([6, 8, 10])
+            bot_b = top_b + random.choice([4, 6, 8])
+            h = random.choice([4, 6, 8])
+            area = ((top_b + bot_b) * h) // 2
+            kind_str = "hình thang vuông" if is_right else "hình thang"
+            content = (
+                f"Quan sát {kind_str} ABCD bên dưới có đáy bé AB = {top_b} cm, đáy lớn CD = {bot_b} cm "
+                f"và chiều cao bằng {h} cm. Diện tích của hình thang ABCD là:"
+            )
+            correct_val = f"{area} cm²"
+            wrong_vals = [
+                f"{(top_b + bot_b) * h} cm²",
+                f"{area + 10} cm²",
+                f"{max(5, area - 8)} cm²",
+            ]
+            topic = "Diện tích hình thang"
+            obj = "Áp dụng công thức S = (đáy lớn + đáy bé) × chiều cao : 2."
+            expl = f"Diện tích hình thang ABCD = ({bot_b} + {top_b}) × {h} : 2 = {area} (cm²)."
+            figure_data = {
+                "shape": "trapezoid",
+                "vertices": ["A", "B", "C", "D"],
+                "is_right": is_right,
+                "dimensions": {"top_base": top_b, "bottom_base": bot_b, "height": h, "unit": "cm"},
+                "labels": {"top_base": f"{top_b} cm", "bottom_base": f"{bot_b} cm"},
+                "right_angles": ["A", "D"] if is_right else [],
+                "altitude": {"show": True, "label": f"{h} cm", "foot_label": "H"},
+                "shaded": "all",
+                "caption": f"{kind_str.capitalize()} ABCD",
+            }
+        elif g_type == 4:
+            # Hình bình hành
+            base = random.choice([10, 12, 14, 15, 16])
+            h = random.choice([6, 7, 8, 9])
+            side = h + random.choice([2, 3])
+            area = base * h
+            content = (
+                f"Cho hình bình hành ABCD có cạnh đáy DC = {base} cm, cạnh bên AD = {side} cm "
+                f"và đường cao AH = {h} cm như hình vẽ. Diện tích hình bình hành ABCD bằng:"
+            )
+            correct_val = f"{area} cm²"
+            wrong_vals = [f"{base * side} cm²", f"{2 * (base + side)} cm²", f"{area // 2} cm²"]
+            topic = "Diện tích hình bình hành"
+            obj = "Phân biệt chiều cao và cạnh bên để tính đúng diện tích hình bình hành."
+            expl = f"Diện tích hình bình hành = đáy × chiều cao = {base} × {h} = {area} (cm²)."
+            figure_data = {
+                "shape": "parallelogram",
+                "vertices": ["A", "B", "C", "D"],
+                "dimensions": {"base": base, "side": side, "height": h, "unit": "cm"},
+                "labels": {"base": f"{base} cm", "side": f"{side} cm"},
+                "altitude": {"show": True, "label": f"{h} cm", "foot_label": "H"},
+                "shaded": "all",
+                "caption": "Hình bình hành ABCD",
+            }
+        elif g_type == 5:
+            # Hình thoi
+            d1 = random.choice([10, 12, 14, 16])
+            d2 = random.choice([6, 8, 10])
+            area = (d1 * d2) // 2
+            content = (
+                f"Cho hình thoi ABCD có hai đường chéo AC = {d1} cm và BD = {d2} cm cắt nhau tại O "
+                f"như hình vẽ. Diện tích của hình thoi ABCD là:"
+            )
+            correct_val = f"{area} cm²"
+            wrong_vals = [f"{d1 * d2} cm²", f"{d1 + d2} cm²", f"{area + 12} cm²"]
+            topic = "Diện tích hình thoi"
+            obj = "Tính diện tích hình thoi theo nửa tích độ dài hai đường chéo."
+            expl = f"Diện tích hình thoi ABCD = ({d1} × {d2}) : 2 = {area} (cm²)."
+            figure_data = {
+                "shape": "rhombus",
+                "vertices": ["A", "B", "C", "D"],
+                "dimensions": {"diag1": d1, "diag2": d2, "unit": "cm"},
+                "labels": {"diag1": f"AC = {d1} cm", "diag2": f"BD = {d2} cm", "center": "O"},
+                "shaded": "all",
+                "caption": "Hình thoi ABCD",
+            }
+        elif g_type == 6:
+            # Hình tròn: chu vi hoặc diện tích
+            r = random.choice([4, 5, 6, 8, 10])
+            area = round(3.14 * r * r, 2)
+            circum = round(2 * 3.14 * r, 2)
+            area_s = f"{area:g}".replace(".", ",")
+            circum_s = f"{circum:g}".replace(".", ",")
+            content = (
+                f"Cho hình tròn tâm O có bán kính r = {r} cm như hình vẽ (lấy π ≈ 3,14). "
+                f"Diện tích của hình tròn đó là:"
+            )
+            correct_val = f"{area_s} cm²"
+            wrong_vals = [
+                f"{circum_s} cm²",
+                f"{round(3.14 * r, 2):g} cm²".replace(".", ","),
+                f"{round(3.14 * r * r * 2, 2):g} cm²".replace(".", ","),
+            ]
+            topic = "Diện tích hình tròn"
+            obj = "Vận dụng công thức S = r × r × 3,14."
+            expl = f"Diện tích hình tròn = {r} × {r} × 3,14 = {area_s} (cm²)."
+            figure_data = {
+                "shape": "circle",
+                "center": "O",
+                "dimensions": {"radius": r, "unit": "cm"},
+                "show_radius": True,
+                "labels": {"radius": f"r = {r} cm"},
+                "shaded": "all",
+                "caption": f"Hình tròn tâm O bán kính {r} cm",
+            }
+        elif g_type == 7:
+            # Hình vuông trừ hình tròn nội tiếp (tô đậm)
+            side = random.choice([8, 10, 12, 14])
+            r = side / 2
+            sq_area = side * side
+            cir_area = round(3.14 * r * r, 2)
+            diff_area = round(sq_area - cir_area, 2)
+            diff_s = f"{diff_area:g}".replace(".", ",")
+            content = (
+                f"Cho hình vuông ABCD có cạnh {side} cm và một hình tròn nội tiếp bên trong như hình vẽ "
+                f"(lấy π ≈ 3,14). Diện tích phần được tô màu nằm ngoài hình tròn là:"
+            )
+            correct_val = f"{diff_s} cm²"
+            wrong_vals = [
+                f"{cir_area:g} cm²".replace(".", ","),
+                f"{sq_area} cm²",
+                f"{round(diff_area + 10, 2):g} cm²".replace(".", ","),
+            ]
+            topic = "Diện tích hình tổng hợp (Hình vuông & Hình tròn)"
+            obj = "Tính diện tích phần còn lại bằng hiệu diện tích hình vuông và hình tròn."
+            expl = f"Bán kính hình tròn r = {side} : 2 = {r:g} cm. S_tròn = {r:g} × {r:g} × 3,14 = {cir_area:g} cm². S_tô_màu = {sq_area} - {cir_area:g} = {diff_s} (cm²)."
+            figure_data = {
+                "shape": "square",
+                "vertices": ["A", "B", "C", "D"],
+                "dimensions": {"side": side, "unit": "cm"},
+                "labels": {"side": f"{side} cm"},
+                "shaded": "inscribed_circle_diff",
+                "caption": "Hình vuông ABCD có hình tròn nội tiếp",
+            }
+        else:
+            # Góc kề bù hoặc hai đường thẳng song song + cát tuyến
+            deg = random.choice([45, 50, 55, 60, 65, 70, 75])
+            supp = 180 - deg
+            if grade >= 7:
+                content = (
+                    f"Cho hai đường thẳng song song a // b bị cắt bởi đường thẳng c như hình vẽ, "
+                    f"biết góc nhọn tạo thành bằng {deg}°. Số đo góc tù x ở vị trí kề bù hoặc trong cùng phía bằng:"
+                )
+                subtype = "parallel_transversal"
+                expl = f"Vì a // b nên hai góc trong cùng phía bù nhau: x = 180° - {deg}° = {supp}°."
+            else:
+                content = (
+                    f"Quan sát hình vẽ hai góc kề bù xOy và yOz, biết góc xOy = {deg}°. "
+                    f"Số đo của góc còn lại (góc x) là:"
+                )
+                subtype = "supplementary"
+                expl = f"Tổng số đo hai góc kề bù bằng 180°. Vậy x = 180° - {deg}° = {supp}°."
+            correct_val = f"{supp}°"
+            wrong_vals = [f"{deg}°", f"{90 - deg if deg < 90 else 30}°", f"{180 - supp + 20}°"]
+            topic = "Góc kề bù và đường thẳng song song"
+            obj = "Tính số đo góc dựa vào tính chất góc kề bù / hai đường thẳng song song."
+            figure_data = {
+                "shape": "angle",
+                "subtype": subtype,
+                "vertex": "O",
+                "angle_deg": deg,
+                "angle_label": f"{deg}°",
+                "second_angle_label": "x",
+                "caption": "Hình minh họa số đo góc",
+            }
+
+        opts, correct_key = GeminiQuestionGenerator._build_unique_mcq_options(correct_val, wrong_vals)
+        return {
+            "content": content,
+            "diff": diff,
+            "topic": topic,
+            "obj": obj,
+            "expl": f"Chọn {correct_key}. {expl}",
+            "opts": opts,
+            "figure_type": "GEOMETRY_SPEC",
+            "figure_data": figure_data,
         }
 
     @classmethod
@@ -627,15 +1117,24 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
         random.shuffle(diff_pool)
 
         if sub_cat == "TOAN":
+            is_geo = cls._is_geometry_request(req)
             for i in range(count):
                 diff = diff_pool[i]
-                q_data = cls._generate_parametric_math_question(i, diff)
+                if is_geo or (i % 3 == 2):
+                    # Sinh câu hỏi Hình học có hình vẽ (100% nếu chọn chế độ Hình học, hoặc xen kẽ 1/3 nếu Toán tổng hợp)
+                    q_data = cls._generate_parametric_geometry_question(
+                        i, req.grade, diff, getattr(req, "geometry_topic", None) or req.topic or req.chapter
+                    )
+                else:
+                    q_data = cls._generate_parametric_math_question(i, diff)
                 items.append({
                     "question_text": q_data["content"],
                     "difficulty": diff,
                     "topic": req.topic or req.chapter or q_data["topic"],
                     "learning_objective": q_data["obj"],
                     "explanation": q_data["expl"],
+                    "figure_type": q_data.get("figure_type"),
+                    "figure_data": q_data.get("figure_data"),
                     "options": q_data["opts"],
                     "context_source": {
                         "type": "web" if req.use_web_context else "textbook",
@@ -1579,6 +2078,10 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
     ) -> Optional[Question]:
         """Saves validated AI question to the database under DRAFT/REVIEW status."""
         try:
+            fig_data_str = None
+            if item.figure_data is not None:
+                fig_data_str = json.dumps(item.figure_data, ensure_ascii=False)
+
             q_db = Question(
                 content=item.question_text,
                 question_type=QuestionType.MULTIPLE_CHOICE_SINGLE,
@@ -1592,6 +2095,9 @@ CHỈ trả về DUY NHẤT một chuỗi JSON hợp lệ theo cấu trúc sau (
                 topic=item.topic,
                 learning_objective=item.learning_objective,
                 explanation=item.explanation,
+                figure_type=item.figure_type,
+                figure_data=fig_data_str,
+                image_url=item.image_url,
                 document_id=req.document_id,
                 created_by_id=user_id,
             )

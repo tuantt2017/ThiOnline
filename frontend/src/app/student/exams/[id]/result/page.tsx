@@ -5,6 +5,7 @@ import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { api } from '@/lib/api';
 import { formatMathText } from '@/lib/formatMath';
+import GeometryFigure from '@/components/GeometryFigure';
 import { ExamAttemptResultResponse, AiTutorResponse } from '@/types';
 import {
   Award,
@@ -411,9 +412,20 @@ export default function ExamResultPage() {
                   </div>
 
                   {/* Question Content */}
-                  <div className="text-base font-bold text-slate-900 mb-5 leading-relaxed">
+                  <div className="text-base font-bold text-slate-900 mb-4 leading-relaxed">
                     {formatMathText(ans.question_text)}
                   </div>
+
+                  {/* Geometry Figure */}
+                  {(ans.figure_data || ans.image_url) && (
+                    <div className="mb-5">
+                      <GeometryFigure
+                        figureType={ans.figure_type}
+                        figureData={ans.figure_data}
+                        imageUrl={ans.image_url}
+                      />
+                    </div>
+                  )}
 
                   {/* Options List with status */}
                   <div className="space-y-2.5 mb-5">

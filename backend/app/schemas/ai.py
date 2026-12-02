@@ -1,4 +1,4 @@
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, Field
 
 from app.models.question import QuestionDifficulty, QuestionStatus
@@ -28,6 +28,14 @@ class AiQuestionGenerateRequest(BaseModel):
     )
     save_as_draft: bool = Field(
         True, description="Tự động lưu vào Ngân hàng câu hỏi dưới dạng DRAFT/REVIEW"
+    )
+    question_mode: str = Field(
+        "MIXED",
+        description="Chế độ sinh câu hỏi: 'MIXED' (Tổng hợp) hoặc 'GEOMETRY_WITH_FIGURE' (Hình học có hình vẽ)",
+    )
+    geometry_topic: Optional[str] = Field(
+        None,
+        description="Chủ đề hình học cụ thể (VD: Tam giác, Hình thang, Hình tròn, Góc và đường thẳng song song...)",
     )
 
 
@@ -59,6 +67,9 @@ class AiGeneratedQuestionItem(BaseModel):
     topic: Optional[str] = None
     learning_objective: Optional[str] = None
     explanation: str = Field(..., description="Lời giải / Giải thích chi tiết")
+    figure_type: Optional[str] = Field(None, description="Loại hình minh họa: GEOMETRY_SPEC hoặc IMAGE")
+    figure_data: Optional[Dict[str, Any]] = Field(None, description="Đặc tả JSON hình học chuẩn")
+    image_url: Optional[str] = Field(None, description="URL ảnh minh họa (nếu có)")
     knowledge_source: Optional[KnowledgeSourceInfo] = None
     context_source: Optional[ContextSourceInfo] = None
     is_valid: bool = Field(True, description="Câu hỏi hợp lệ theo quy tắc backend")

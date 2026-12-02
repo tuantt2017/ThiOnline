@@ -200,4 +200,128 @@ def test_multi_subject_fallback_diversity():
             assert is_valid, f"Môn {sub} có câu hỏi không hợp lệ: {errors}"
 
 
+def test_geometry_validator_rules():
+    # Valid GEOMETRY_SPEC
+    valid_spec = {
+        "shape": "triangle",
+        "vertices": ["A", "B", "C"],
+        "dimensions": {"side_a": 3, "side_b": 4, "side_c": 5, "unit": "cm"},
+    }
+    ok, errs = BackendQuestionValidator.validate_geometry_spec(valid_spec)
+    assert ok is True
+    assert errs == []
+
+    # Invalid triangle inequality
+    bad_triangle = {
+        "shape": "triangle",
+        "dimensions": {"side_a": 2, "side_b": 3, "side_c": 10, "unit": "cm"},
+    }
+    ok_bad, errs_bad = BackendQuestionValidator.validate_geometry_spec(bad_triangle)
+    assert ok_bad is False
+    assert any("bất đẳng thức tam giác" in e for e in errs_bad)
+
+    # Invalid unsupported shape
+    ok_shape, errs_shape = BackendQuestionValidator.validate_geometry_spec({"shape": "unknown_poly"})
+    assert ok_shape is False
+    assert any("chưa được hỗ trợ" in e for e in errs_shape)
+
+
+def test_geometry_ai_generation_and_exam_flow(
+    client: TestClient,
+    db: Session,
+    teacher_headers: dict,
+    student_headers: dict,
+):
+    # 1. Generate 6 geometry questions with figures via API
+    res_gen = client.post(
+        "/api/v1/ai/questions/generate",
+        headers=teacher_headers,
+        json={
+            "subject": "Toán",
+            "grade": 5,
+            "count": 6,
+            "question_mode": "GEOMETRY_WITH_FIGURE",
+            "geometry_topic": "Hình học tổng hợp",
+            "use_web_context": True,
+            "save_as_draft": True,
+        },
+    )
+    assert res_gen.status_code == 200
+    gen_data = res_gen.json()
+    assert gen_data["total_generated"] == 6
+    assert gen_data["valid_count"] == 6
+    assert gen_data["saved_count"] == 6
+
+    q_ids = []
+    for q in gen_data["questions"]:
+        assert q["figure_type"] == "GEOMETRY_SPEC"
+        assert isinstance(q["figure_data"], dict)
+        assert q["figure_data"].get("shape")
+        assert q["created_question_id"] is not None
+        q_ids.append(q["created_question_id"])
+
+    # 2. Filter questions with has_figure=true
+    res_list = client.get(
+        "/api/v1/questions/?subject=To%C3%A1n&has_figure=true",
+        headers=teacher_headers,
+    )
+    assert res_list.status_code == 200
+    listed_ids = [item["id"] for item in res_list.json()["items"]]
+    for qid in q_ids:
+        assert qid in listed_ids
+
+    # 3. Approve questions
+    res_approve = client.post(
+        "/api/v1/questions/batch-status",
+        headers=teacher_headers,
+        json={"question_ids": q_ids, "status": "APPROVED"},
+    )
+    assert res_approve.status_code == 200
+
+    # 4. Create & publish geometry exam
+    res_exam = client.post(
+        "/api/v1/exams/",
+        headers=teacher_headers,
+        json={
+            "title": "Đề kiểm tra Hình học Lớp 5",
+            "subject": "Toán",
+            "grade": 5,
+            "duration_minutes": 30,
+            "total_points": 10.0,
+            "passing_score": 5.0,
+            "shuffle_questions": False,
+            "shuffle_options": False,
+            "question_ids": q_ids,
+        },
+    )
+    assert res_exam.status_code in (200, 201)
+    exam_id = res_exam.json()["id"]
+
+    res_pub = client.post(f"/api/v1/exams/{exam_id}/publish", headers=teacher_headers)
+    assert res_pub.status_code == 200
+
+    # 5. Student starts exam -> verify figure_data is delivered & answers remain masked
+    res_start = client.post(f"/api/v1/exams/{exam_id}/start", headers=student_headers)
+    assert res_start.status_code == 200
+    take_data = res_start.json()
+    attempt_id = take_data["attempt_id"]
+    assert len(take_data["questions"]) == 6
+    for sq in take_data["questions"]:
+        assert sq["figure_type"] == "GEOMETRY_SPEC"
+        assert isinstance(sq["figure_data"], dict)
+        assert "explanation" not in sq
+        for opt in sq["options"]:
+            assert "is_correct" not in opt
+
+    # 6. Submit exam -> verify detailed_answers include figure_data
+    res_sub = client.post(f"/api/v1/exams/attempts/{attempt_id}/submit", headers=student_headers)
+    assert res_sub.status_code == 200
+    sub_data = res_sub.json()
+    assert len(sub_data["detailed_answers"]) == 6
+    for da in sub_data["detailed_answers"]:
+        assert da["figure_type"] == "GEOMETRY_SPEC"
+        assert isinstance(da["figure_data"], dict)
+
+
+
 

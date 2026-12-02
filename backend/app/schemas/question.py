@@ -1,5 +1,6 @@
+import json
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.models.question import (
     QuestionDifficulty,
@@ -7,6 +8,21 @@ from app.models.question import (
     QuestionStatus,
     QuestionType,
 )
+
+
+def parse_figure_data_value(v: Any) -> Optional[Dict[str, Any]]:
+    """Deserialize JSON string from ORM into dict when validating schemas."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, dict):
+        return v
+    if isinstance(v, str):
+        try:
+            parsed = json.loads(v)
+            return parsed if isinstance(parsed, dict) else None
+        except Exception:
+            return None
+    return None
 
 
 class QuestionOptionBase(BaseModel):
@@ -53,8 +69,16 @@ class QuestionBase(BaseModel):
     topic: Optional[str] = Field(None, description="Chủ đề kiến thức")
     learning_objective: Optional[str] = Field(None, description="Mục tiêu cần đạt")
     explanation: Optional[str] = Field(None, description="Lời giải / Giải thích chi tiết")
+    figure_type: Optional[str] = Field(None, description="Loại hình minh họa: GEOMETRY_SPEC hoặc IMAGE")
+    figure_data: Optional[Dict[str, Any]] = Field(None, description="Đặc tả JSON cho hình học")
+    image_url: Optional[str] = Field(None, description="Đường dẫn ảnh minh họa")
     knowledge_node_id: Optional[int] = Field(None, description="ID nút tri thức trong Knowledge Map")
     document_id: Optional[int] = Field(None, description="ID tài liệu SGK gốc")
+
+    @field_validator("figure_data", mode="before")
+    @classmethod
+    def _parse_figure_data(cls, v: Any) -> Optional[Dict[str, Any]]:
+        return parse_figure_data_value(v)
 
 
 class QuestionCreate(QuestionBase):
@@ -93,9 +117,17 @@ class QuestionUpdate(BaseModel):
     topic: Optional[str] = None
     learning_objective: Optional[str] = None
     explanation: Optional[str] = None
+    figure_type: Optional[str] = None
+    figure_data: Optional[Dict[str, Any]] = None
+    image_url: Optional[str] = None
     knowledge_node_id: Optional[int] = None
     document_id: Optional[int] = None
     options: Optional[List[QuestionOptionCreate]] = None
+
+    @field_validator("figure_data", mode="before")
+    @classmethod
+    def _parse_update_figure_data(cls, v: Any) -> Optional[Dict[str, Any]]:
+        return parse_figure_data_value(v)
 
     @field_validator("options")
     @classmethod

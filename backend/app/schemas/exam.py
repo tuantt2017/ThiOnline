@@ -4,7 +4,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.models.exam import AttemptStatus, ExamStatus
 from app.models.question import QuestionDifficulty, QuestionType
-from app.schemas.question import QuestionResponse
+from app.schemas.question import QuestionResponse, parse_figure_data_value
+from pydantic import field_validator
 
 
 class ExamQuestionCreateInput(BaseModel):
@@ -109,7 +110,15 @@ class StudentQuestionTakeResponse(BaseModel):
     grade: int
     order_index: int
     points: float
+    figure_type: Optional[str] = None
+    figure_data: Optional[Dict[str, Any]] = None
+    image_url: Optional[str] = None
     options: List[StudentOptionTakeResponse]
+
+    @field_validator("figure_data", mode="before")
+    @classmethod
+    def _parse_figure_data(cls, v: Any) -> Optional[Dict[str, Any]]:
+        return parse_figure_data_value(v)
 
 
 class StudentExamTakeResponse(BaseModel):

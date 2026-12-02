@@ -46,6 +46,19 @@ async def lifespan(app: FastAPI):
             if "delivery_address" not in redemption_cols:
                 with engine.begin() as conn:
                     conn.execute(text("ALTER TABLE gift_redemptions ADD COLUMN delivery_address TEXT;"))
+
+        # Safe DB migration for questions geometry figure columns
+        if inspector.has_table("questions"):
+            q_cols = [c["name"] for c in inspector.get_columns("questions")]
+            if "figure_type" not in q_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE questions ADD COLUMN figure_type VARCHAR(50);"))
+            if "figure_data" not in q_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE questions ADD COLUMN figure_data TEXT;"))
+            if "image_url" not in q_cols:
+                with engine.begin() as conn:
+                    conn.execute(text("ALTER TABLE questions ADD COLUMN image_url VARCHAR(500);"))
     except Exception as exc:
         print(f"[Migration Info] {exc}")
 

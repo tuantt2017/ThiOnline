@@ -158,6 +158,48 @@ export interface QuestionOption {
   order_index: number;
 }
 
+export interface GeometryFigureSpec {
+  shape:
+    | 'triangle'
+    | 'right_triangle'
+    | 'rectangle'
+    | 'square'
+    | 'trapezoid'
+    | 'parallelogram'
+    | 'rhombus'
+    | 'circle'
+    | 'angle'
+    | 'composite'
+    | string;
+  subtype?: string;
+  vertices?: string[];
+  vertex?: string;
+  center?: string;
+  right_angle_at?: string;
+  right_angles?: string[];
+  is_right?: boolean;
+  dimensions?: Record<string, number | string>;
+  labels?: Record<string, string>;
+  altitude?: {
+    show?: boolean;
+    label?: string;
+    foot_label?: string;
+    dashed?: boolean;
+  };
+  diagonal?: {
+    show?: boolean;
+    label?: string;
+  };
+  equal_sides?: string[];
+  show_radius?: boolean;
+  show_diameter?: boolean;
+  angle_deg?: number;
+  angle_label?: string;
+  second_angle_label?: string;
+  shaded?: string | boolean;
+  caption?: string;
+}
+
 export interface Question {
   id: number;
   content: string;
@@ -172,6 +214,9 @@ export interface Question {
   topic?: string | null;
   learning_objective?: string | null;
   explanation?: string | null;
+  figure_type?: string | null;
+  figure_data?: GeometryFigureSpec | null;
+  image_url?: string | null;
   knowledge_node_id?: number | null;
   document_id?: number | null;
   created_by_id: number;
@@ -210,6 +255,9 @@ export interface QuestionCreateInput {
   topic?: string;
   learning_objective?: string;
   explanation?: string;
+  figure_type?: string | null;
+  figure_data?: GeometryFigureSpec | null;
+  image_url?: string | null;
   options: {
     option_key: string;
     content: string;
@@ -272,6 +320,8 @@ export interface AiQuestionGenerateRequest {
   };
   use_web_context: boolean;
   save_as_draft: boolean;
+  question_mode?: 'MIXED' | 'GEOMETRY_WITH_FIGURE';
+  geometry_topic?: string;
 }
 
 export interface AiGeneratedOption {
@@ -287,6 +337,9 @@ export interface AiGeneratedQuestionItem {
   topic?: string | null;
   learning_objective?: string | null;
   explanation: string;
+  figure_type?: string | null;
+  figure_data?: GeometryFigureSpec | null;
+  image_url?: string | null;
   knowledge_source?: {
     document_id?: number | null;
     document_title?: string | null;
@@ -401,6 +454,9 @@ export interface StudentQuestionTakeResponse {
   grade: number;
   order_index: number;
   points: number;
+  figure_type?: string | null;
+  figure_data?: GeometryFigureSpec | null;
+  image_url?: string | null;
   options: StudentOptionTakeResponse[];
 }
 
@@ -436,6 +492,9 @@ export interface ExamAttemptResultResponse {
   detailed_answers: {
     question_id: number;
     question_text: string;
+    figure_type?: string | null;
+    figure_data?: GeometryFigureSpec | null;
+    image_url?: string | null;
     selected_option_key?: string | null;
     correct_option_key?: string | null;
     is_correct: boolean;

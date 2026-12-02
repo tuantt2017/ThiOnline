@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { api } from '@/lib/api';
+import GeometryFigure from '@/components/GeometryFigure';
 import { Question } from '@/types';
 import {
   FileCheck2,
@@ -50,6 +51,7 @@ export default function CreateExamPage() {
   const [randomCount, setRandomCount] = useState<number>(10);
   const [prioritizeUnused, setPrioritizeUnused] = useState<boolean>(true);
   const [filterMode, setFilterMode] = useState<'ALL' | 'UNUSED' | 'USED'>('ALL');
+  const [onlyWithFigure, setOnlyWithFigure] = useState<boolean>(false);
 
   // Submit State
   const [submitting, setSubmitting] = useState(false);
@@ -109,6 +111,7 @@ export default function CreateExamPage() {
         status: 'APPROVED',
         search: searchQuery || undefined,
         prioritize_unused_in_exams: true,
+        has_figure: onlyWithFigure ? true : undefined,
         page: 1,
         page_size: 100,
       })
@@ -129,7 +132,7 @@ export default function CreateExamPage() {
         setSelectedQuestionIds([]);
       })
       .finally(() => setLoadingQuestions(false));
-  }, [subject, grade, searchQuery]);
+  }, [subject, grade, searchQuery, onlyWithFigure]);
 
   const toggleSelectQuestion = (id: number) => {
     setSelectedQuestionIds((prev) =>
@@ -490,8 +493,20 @@ export default function CreateExamPage() {
                 </button>
               </div>
 
-              <div className="text-[11px] font-semibold text-slate-500">
-                Hiển thị: <strong className="text-slate-800">{displayedQuestions.length}</strong> câu hỏi
+              <div className="flex items-center gap-3 flex-wrap">
+                <label className="inline-flex items-center gap-1.5 cursor-pointer text-xs font-bold text-sky-700 bg-sky-50 px-3 py-1.5 rounded-xl border border-sky-200 hover:bg-sky-100 transition">
+                  <input
+                    type="checkbox"
+                    checked={onlyWithFigure}
+                    onChange={(e) => setOnlyWithFigure(e.target.checked)}
+                    className="w-3.5 h-3.5 rounded text-sky-600 focus:ring-sky-500"
+                  />
+                  <span>📐 Chỉ câu có hình vẽ</span>
+                </label>
+
+                <div className="text-[11px] font-semibold text-slate-500">
+                  Hiển thị: <strong className="text-slate-800">{displayedQuestions.length}</strong> câu hỏi
+                </div>
               </div>
             </div>
 
@@ -549,6 +564,17 @@ export default function CreateExamPage() {
                         <div className="font-bold text-slate-900 leading-relaxed">
                           {q.content}
                         </div>
+                        {(q.figure_data || q.image_url) && (
+                          <div className="pt-1">
+                            <GeometryFigure
+                              figureType={q.figure_type}
+                              figureData={q.figure_data}
+                              imageUrl={q.image_url}
+                              compact
+                              allowZoom={false}
+                            />
+                          </div>
+                        )}
                         <div className="text-[11px] font-semibold text-slate-500 flex items-center gap-2 flex-wrap">
                           <span>Độ khó: {q.difficulty === 'EASY' ? 'Dễ' : q.difficulty === 'HARD' ? 'Khó' : 'TB'}</span>
                           {q.chapter && <span>• {q.chapter}</span>}
